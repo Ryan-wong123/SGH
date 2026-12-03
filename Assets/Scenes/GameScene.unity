@@ -19723,7 +19723,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 8
+  stepName: 11
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -28365,7 +28365,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 9
+  stepName: 3
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -42439,7 +42439,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 2
+  stepName: 1
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -51842,7 +51842,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 10
+  stepName: 13
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -61441,7 +61441,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 16
+  stepName: dup
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -64389,7 +64389,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 1
+  stepName: 9
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -66069,7 +66069,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 4
+  stepName: 2
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -67208,7 +67208,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 12
+  stepName: 14
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -89787,7 +89787,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 11
+  stepName: 7
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -96838,7 +96838,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 14
+  stepName: 12
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -102080,7 +102080,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 13
+  stepName: 15
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -109113,7 +109113,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 6
+  stepName: 8
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -116370,7 +116370,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 5
+  stepName: 6
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -118189,7 +118189,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 18
+  stepName: 19
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -126999,7 +126999,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 7
+  stepName: 10
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -134243,7 +134243,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: dup
+  stepName: 4
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -134527,7 +134527,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 19
+  stepName: 5
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -138947,7 +138947,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 15
+  stepName: dup
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -147826,7 +147826,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: dup
+  stepName: 16
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -149646,7 +149646,7 @@ MonoBehaviour:
   cardBehavior: 3
   symptomName: 
   backSprite: {fileID: 0}
-  stepName: 3
+  stepName: 18
   lapsesAnswer: 
   isLocked: 0
   dragTagSize: {x: 220, y: 34}
@@ -153262,7 +153262,7 @@ MonoBehaviour:
   startWithClue: 0
   restrictToStage: 1
   requiredStage: 11
-  dontDestroyOnCompletion: 0
+  dontDestroyOnCompletion: 1
   alreadyPlayedImage: {fileID: 321013863}
   warningMessage: {fileID: 550520579}
   showDuration: 2

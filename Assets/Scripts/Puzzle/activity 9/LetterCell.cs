@@ -271,19 +271,19 @@ public class LetterCell : MonoBehaviour, IPointerDownHandler, IPointerEnterHandl
     public void OnPointerDown(PointerEventData eventData) // Declares a method used by this script.
     { // Starts this code block.
         if (!IsPlayable || eventData.button != PointerEventData.InputButton.Left) return; // Checks this condition before continuing.
-        game.BeginDrag(this); // Runs this line of puzzle logic.
+        game.BeginDrag(this, eventData.pointerId);
     } // Ends this code block.
 
     public void OnPointerEnter(PointerEventData eventData) // Declares a method used by this script.
     { // Starts this code block.
         if (!IsPlayable) return; // Checks this condition before continuing.
-        if (Input.GetMouseButton(0)) // Checks this condition before continuing.
-            game.DragOver(this); // Runs this line of puzzle logic.
+        if (PlayerController.UseTouchInput || Input.GetMouseButton(0))
+            game.DragOver(this, eventData.pointerId);
     } // Ends this code block.
 
     public void OnPointerUp(PointerEventData eventData) // Declares a method used by this script.
     { // Starts this code block.
-        if (!IsPlayable || eventData.button != PointerEventData.InputButton.Left) return; // Checks this condition before continuing.
-        game.EndDrag(); // Runs this line of puzzle logic.
+        if (eventData.button != PointerEventData.InputButton.Left) return;
+        game.EndDrag(eventData.pointerId);
     } // Ends this code block.
 } // Ends this code block.

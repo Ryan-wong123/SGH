@@ -21,10 +21,12 @@ public class CrosshairInteractor : MonoBehaviourPun // Defines a Photon-aware Un
     // State // Marks the fields that track the current interaction state.
     private IInteractable currentTarget; // Stores the interactable currently under the crosshair.
     private IHighlightable currentHighlight; // Stores the highlightable object currently being highlighted.
+    private PlayerController player;
 
     private void Start() // Runs once when this component starts.
     { // Starts the Start method body.
         if (!photonView.IsMine) return; // Stops setup on remote players so only the local player controls this interactor.
+        player = GetComponentInParent<PlayerController>();
 
         if (playerCamera == null) // Checks whether a camera was assigned in the Inspector.
         { // Starts the missing-camera fallback block.
@@ -52,9 +54,26 @@ public class CrosshairInteractor : MonoBehaviourPun // Defines a Photon-aware Un
         } // Ends the prompt label setup block.
     } // Ends the Start method body.
 
-    private void Update() // Runs once per frame.
+    private void Update()
+    {
+        if (!PlayerController.UseTouchInput) UpdateTarget(false);
+    }
+
+    private void LateUpdate()
+    {
+        if (PlayerController.UseTouchInput) UpdateTarget(true);
+    }
+
+    private void UpdateTarget(bool touch)
     { // Starts the Update method body.
         if (!photonView.IsMine || playerCamera == null) return; // Stops processing for remote players or when no camera is available.
+
+        if (touch && (player == null || !player.CanUseTouchControls))
+        {
+            ClearInteraction();
+            return;
+        }
+        bool touchPressed = touch && player.ConsumeTouchInteraction();
 
         var ray = new Ray(playerCamera.transform.position, playerCamera.transform.forward); // Creates a ray from the camera position straight forward through the crosshair.
 
@@ -74,17 +93,26 @@ public class CrosshairInteractor : MonoBehaviourPun // Defines a Photon-aware Un
         if (interactable != null || button != null) // Checks whether the ray found something the player can interact with or click.
         { // Starts the valid-target block.
             // Update UI + highlight // Introduces the UI and highlight refresh step.
-            UpdateInteractionUIAndHighlight(interactable, highlightable); // Updates the prompt text and highlighted object for the current target.
+            string prompt = interactable?.GetInteractionPrompt();
+            bool canInteract = button != null || !string.IsNullOrEmpty(prompt);
+            if (touch)
+            {
+                player.SetTouchInteractionAvailable(canInteract);
+                const string keyboardPrefix = "Press E to ";
+                if (prompt != null && prompt.StartsWith(keyboardPrefix, System.StringComparison.Ordinal))
+                    prompt = prompt.Substring(keyboardPrefix.Length);
+            }
+            UpdateInteractionUIAndHighlight(interactable, highlightable, prompt);
 
             // Click (LMB) -> KeypadButton first, else Interact() // Explains the left-click priority for keypad buttons.
-            if (Input.GetMouseButtonDown(0) && button != null) // Checks whether the player left-clicked while aiming at a keypad button.
+            if (button != null && (touch ? touchPressed : Input.GetMouseButtonDown(0)))
             { // Starts the keypad click block.
                 button.PressButton(); // Presses the keypad button.
                 return; // Stops here so the same click does not also trigger other interaction logic.
             } // Ends the keypad click block.
 
             // Press E -> Interact() on doors/other interactables // Explains the keyboard interaction path.
-            if (Input.GetKeyDown(KeyCode.E) && interactable != null) // Checks whether the player pressed E while aiming at an interactable.
+            if (interactable != null && (touch ? touchPressed && canInteract : Input.GetKeyDown(KeyCode.E)))
             { // Starts the interact key block.
                 interactable.Interact(); // Runs the interactable object's interaction behavior.
             } // Ends the interact key block.
@@ -146,14 +174,13 @@ public class CrosshairInteractor : MonoBehaviourPun // Defines a Photon-aware Un
         return (foundButton, foundInteractable, foundHighlightable, hitT); // Returns the best resolved target information.
     } // Ends the ResolveBestTarget method body.
 
-    private void UpdateInteractionUIAndHighlight(IInteractable interactable, IHighlightable highlightable) // Updates the prompt UI and highlight state for the current target.
+    private void UpdateInteractionUIAndHighlight(IInteractable interactable, IHighlightable highlightable, string prompt)
     { // Starts the UpdateInteractionUIAndHighlight method body.
         // ----- PROMPT ----- // Marks the start of prompt UI handling.
         if (interactable != null) // Checks whether there is an interactable that can provide prompt text.
         { // Starts the interactable prompt block.
             if (interactionLabel != null) // Checks whether a prompt label exists.
             { // Starts the prompt label update block.
-                string prompt = interactable.GetInteractionPrompt(); // Gets the prompt text from the current interactable.
                 bool show = !string.IsNullOrEmpty(prompt); // Decides whether the UI should be visible based on whether prompt text exists.
                 if (show) interactionLabel.text = prompt; // Updates the label text only when there is prompt text to show.
                 SetInteractionUIVisible(show); // Shows or hides the prompt UI based on the prompt text.
@@ -188,6 +215,7 @@ public class CrosshairInteractor : MonoBehaviourPun // Defines a Photon-aware Un
 
     private void ClearInteraction() // Clears the current interaction target, prompt UI, and highlight.
     { // Starts the ClearInteraction method body.
+        if (player != null) player.SetTouchInteractionAvailable(false);
         currentTarget = null; // Clears the current interactable target reference.
 
         SetInteractionUIVisible(false); // Hides the interaction prompt UI.

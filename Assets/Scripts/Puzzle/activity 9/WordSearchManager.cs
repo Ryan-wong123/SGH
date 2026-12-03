@@ -83,6 +83,7 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
 
     private void OnDisable() // Declares a method used by this script.
     { // Starts this code block.
+        isDragging = false;
         PhotonNetwork.RemoveCallbackTarget(this); // Runs this line of puzzle logic.
 
         if (_activeInstance == this && !gameObject.activeInHierarchy) // Checks this condition before continuing.
@@ -394,28 +395,31 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
     // =========================
     //  Selection API for cells
     // =========================
-    public void BeginDrag(LetterCell start) // Declares a method used by this script.
+    private int dragPointerId;
+
+    public void BeginDrag(LetterCell start, int pointerId = -1)
     { // Starts this code block.
-        if (!start.IsPlayable) return; // Checks this condition before continuing.
+        if (!start.IsPlayable || (isDragging && dragPointerId != pointerId)) return;
 
         isDragging = true; // Updates this value.
+        dragPointerId = pointerId;
         dragAddMode = !selected.Contains(start); // start on selected => unselect mode
 
         if (dragAddMode) SelectCell(start); // Checks this condition before continuing.
         else UnselectCell(start); // Runs when the previous condition was false.
     } // Ends this code block.
 
-    public void DragOver(LetterCell cell) // Declares a method used by this script.
+    public void DragOver(LetterCell cell, int pointerId = -1)
     { // Starts this code block.
-        if (!isDragging || !cell.IsPlayable) return; // Checks this condition before continuing.
+        if (!isDragging || dragPointerId != pointerId || !cell.IsPlayable) return;
 
         if (dragAddMode) SelectCell(cell); // Checks this condition before continuing.
         else UnselectCell(cell); // Runs when the previous condition was false.
     } // Ends this code block.
 
-    public void EndDrag() // Declares a method used by this script.
+    public void EndDrag(int pointerId = -1)
     { // Starts this code block.
-        isDragging = false; // Updates this value.
+        if (dragPointerId == pointerId) isDragging = false;
     } // Ends this code block.
 
     private void SelectCell(LetterCell cell) // Declares a method used by this script.

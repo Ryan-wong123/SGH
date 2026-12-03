@@ -101,6 +101,18 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
     // Tracks which panel belongs to which stage
     private readonly Dictionary<PuzzleStage, GameObject> stagePanels = new(); // Maps puzzle stages to their main UI panels.
     private GameObject currentPuzzlePanel; // Tracks the currently open puzzle panel.
+
+    internal bool HasOpenPuzzlePanel
+    {
+        get
+        {
+            foreach (var panel in stagePanels.Values)
+            {
+                if (panel != null && panel.activeInHierarchy) return true;
+            }
+            return false;
+        }
+    }
     private int currentSubmitOwnerActorNumber = -1; // Tracks which Photon actor currently owns submit-button visibility.
     private bool localPlayerHasActivePuzzleLock; // Tracks whether this client owns the active puzzle lock.
     private int localActivePuzzleLockOwnerActorNumber = -1; // Stores the actor number that owns this client-side puzzle lock.
