@@ -10,6 +10,7 @@ public class SidebarMenuManager : MonoBehaviour // Declares the component that m
     [SerializeField] private GameObject popupBlocker; // Exposes the background blocker object used while a popup is open.
 
     private GameObject currentPopup = null; // Tracks the currently open popup panel, if any.
+    internal bool HasOpenPopup => currentPopup != null && currentPopup.activeInHierarchy;
     private PuzzleTrigger currentPuzzle = null; // Tracks the currently open puzzle trigger, if any.
 
     [System.Serializable] // Allows Unity to show this struct in the inspector.
