@@ -36,20 +36,37 @@ namespace SGH.Tests
         [MenuItem("SGH/Tests/Run fixed-issue Play Mode regressions")]
         public static void PlayDiagnostics() { Run(TestMode.PlayMode, true); }
 
+        [MenuItem("SGH/Tests/Run local system suites")]
+        public static void LocalSystem()
+        {
+            Run("sgh-System.xml", new Filter
+            {
+                testMode = TestMode.PlayMode,
+                assemblyNames = new[] { "SGH.Tests.System" },
+                categoryNames = new[] { "Journey", "Visual", "Soak" }
+            });
+        }
+
         // Also callable with Unity -runTests -testPlatform EditMode/PlayMode.
         private static void Run(TestMode mode, bool diagnostics = false)
+        {
+            Run("sgh-" + mode + (diagnostics ? "-fixes" : "") + ".xml", new Filter
+            {
+                testMode = mode,
+                categoryNames = new[] { diagnostics ? "RegressionFixes" : "!KnownGap" },
+                assemblyNames = new[] { mode == TestMode.EditMode ? "SGH.Tests.EditMode" : "SGH.Tests.PlayMode" }
+            });
+        }
+
+        private static void Run(string filename, Filter filter)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
             {
                 Debug.LogWarning("Wait until Unity is idle in Edit Mode before running SGH tests.");
                 return;
             }
-            SessionState.SetString(PendingRun, "sgh-" + mode + (diagnostics ? "-fixes" : "") + ".xml");
-            runner.Execute(new ExecutionSettings(new Filter { testMode = mode,
-                categoryNames = new[] { diagnostics ? "RegressionFixes" : "!KnownGap" }, assemblyNames = new[]
-            {
-                mode == TestMode.EditMode ? "SGH.Tests.EditMode" : "SGH.Tests.PlayMode"
-            } }));
+            SessionState.SetString(PendingRun, filename);
+            runner.Execute(new ExecutionSettings(filter));
         }
 
         private sealed class Results : ICallbacks

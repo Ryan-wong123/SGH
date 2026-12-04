@@ -4,6 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UI;
 
 namespace SGH.Tests
 {
@@ -64,6 +65,189 @@ namespace SGH.Tests
             yield return null;
             network.GetProperty("OfflineMode").SetValue(null, savedOffline);
             Set(RuntimeType("GameSessionCsvLogger"), "<Instance>k__BackingField", savedLogger);
+        }
+
+        [UnityTest]
+        public IEnumerator InactivePeerDoesNotBlockNextRoundOrInterruptTheActiveAttempt()
+        {
+            yield return CreateOfflineRoom();
+            object local = Get(network, "LocalPlayer");
+            int localActor = (int)Get(local, "ActorNumber");
+            int peerActor = localActor + 1;
+            object peer = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic inactive peer", peerActor, false }, null);
+            ((IDictionary)Get(room, "Players")).Add(peerActor, peer);
+            var roomProperties = (IDictionary)Get(room, "CustomProperties");
+            var playerProperties = (IDictionary)Get(local, "CustomProperties");
+            const string played = "PlayedRound";
+            bool hadPlayed = playerProperties.Contains(played);
+            object previousPlayed = playerProperties[played];
+            try
+            {
+                roomProperties["Round"] = 4;
+                playerProperties[played] = true;
+                Call(flow, "MaybeAdvanceRoundIfEveryonePlayed");
+                Assert.That(roomProperties["Round"], Is.EqualTo(4));
+
+                Set(peer, "<IsInactive>k__BackingField", true);
+                Call(flow, "OnPlayerLeftRoom", peer);
+                Assert.That(roomProperties["Round"], Is.EqualTo(4));
+                Assert.That(roomProperties["PuzzleLocked"], Is.True);
+                Assert.That(roomProperties["LockOwner"], Is.EqualTo(localActor));
+
+                roomProperties["PuzzleLocked"] = false;
+                Call(flow, "ReconcilePuzzleLockAfterMembershipChange");
+                Assert.That(roomProperties["Round"], Is.EqualTo(5));
+                Assert.That(roomProperties["PuzzleLocked"], Is.False);
+                Assert.That(roomProperties["LockOwner"], Is.EqualTo(-1));
+            }
+            finally
+            {
+                if (hadPlayed)
+                    playerProperties[played] = previousPlayed;
+                else
+                    playerProperties.Remove(played);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CardRestoresItsSavedRoomLayoutAndColorAfterLocalRebuild()
+        {
+            yield return CreateOfflineRoom();
+            Transform layout = Object("Card layout").transform;
+            Transform tray = Object("Card tray").transform;
+            Transform slot = Object("Saved slot").transform;
+            tray.SetParent(layout, false);
+            slot.SetParent(layout, false);
+            Component card = Component("DraggableCard");
+            var rect = (RectTransform)card.transform;
+            var image = card.gameObject.AddComponent<Image>();
+            card.gameObject.AddComponent<CanvasGroup>();
+            Type viewType = card.GetType().GetField("pv", Members).FieldType;
+            Component view = card.gameObject.AddComponent(viewType);
+            Call(card, "Awake");
+            Set(card, "pathRoot", layout);
+            Set(view, "viewIdField", 123);
+            Set(view, "<IsMine>k__BackingField", true);
+            try
+            {
+                var position = new Vector2(23f, -9f);
+                var scale = new Vector2(0.6f, 0.7f);
+                Call(card, "ApplyLayoutState", slot, position, scale);
+                Call(card, "PersistColorState", Color.red);
+                var properties = (IDictionary)Get(room, "CustomProperties");
+                Assert.That(properties[(string)Call(card, "BuildCardParentPathKey")], Is.EqualTo("Saved slot|0"));
+
+                Set(view, "<IsMine>k__BackingField", false);
+                rect.SetParent(tray, false);
+                rect.anchoredPosition = Vector2.zero;
+                rect.localScale = Vector3.one;
+                image.color = Color.white;
+                Call(card, "ApplyPersistedRoomState");
+
+                Assert.That(rect.parent, Is.SameAs(slot));
+                Assert.That(rect.anchoredPosition, Is.EqualTo(position));
+                Assert.That((Vector2)rect.localScale, Is.EqualTo(scale));
+                Assert.That(image.color, Is.EqualTo(Color.red));
+
+                properties[(string)Call(card, "BuildCardAnchoredPosKey")] = new float[] { 23f };
+                rect.SetParent(tray, false);
+                rect.anchoredPosition = Vector2.zero;
+                image.color = Color.white;
+                Call(card, "ApplyPersistedRoomState");
+                Assert.That(rect.parent, Is.SameAs(tray));
+                Assert.That(rect.anchoredPosition, Is.EqualTo(Vector2.zero));
+                Assert.That(image.color, Is.EqualTo(Color.red));
+            }
+            finally
+            {
+                Set(view, "viewIdField", 0);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SpawnSelectionUsesActorOrderAndFallsBackForUnavailableCharacter()
+        {
+            yield return CreateOfflineRoom();
+            Component manager = Component("GameManager");
+            Set(manager, "characterPrefabs", new[] { Object("Doctor"), Object("Nurse"), Object("Therapist") });
+            object local = Get(network, "LocalPlayer");
+            var localProperties = (IDictionary)Get(local, "CustomProperties");
+            const string key = "CharacterIndex";
+            bool hadCharacter = localProperties.Contains(key);
+            object previousCharacter = localProperties[key];
+            try
+            {
+                localProperties.Remove(key);
+                Assert.That(Call(manager, "GetSelectedCharacterIndex"), Is.EqualTo(0));
+                localProperties[key] = 2;
+                Assert.That(Call(manager, "GetSelectedCharacterIndex"), Is.EqualTo(2));
+                localProperties[key] = 12;
+                Assert.That(Call(manager, "GetSelectedCharacterIndex"), Is.EqualTo(0));
+
+                int localActor = (int)Get(local, "ActorNumber");
+                var players = (IDictionary)Get(room, "Players");
+                Type playerType = local.GetType();
+                foreach (int actor in new[] { localActor + 9, localActor + 2 })
+                {
+                    players.Add(actor, Activator.CreateInstance(playerType, Members, null,
+                        new object[] { "Synthetic player", actor, false }, null));
+                }
+                Assert.That(Call(manager, "GetPlayerIndex", local), Is.EqualTo(0));
+                Assert.That(Call(manager, "GetPlayerIndex", players[localActor + 2]), Is.EqualTo(1));
+                Assert.That(Call(manager, "GetPlayerIndex", players[localActor + 9]), Is.EqualTo(2));
+            }
+            finally
+            {
+                if (hadCharacter)
+                    localProperties[key] = previousCharacter;
+                else
+                    localProperties.Remove(key);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SubmitAuthorityFollowsActiveRoomLockAndReentryClearsWithAttempt()
+        {
+            yield return CreateOfflineRoom();
+            object local = Get(network, "LocalPlayer");
+            int localActor = (int)Get(local, "ActorNumber");
+            int remoteActor = localActor + 1;
+            object peer = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic puzzle peer", remoteActor, false }, null);
+            ((IDictionary)Get(room, "Players")).Add(remoteActor, peer);
+            var properties = (IDictionary)Get(room, "CustomProperties");
+
+            object stage = Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 4);
+            Set(flow, "CurrentStage", stage);
+            Component trigger = Component("PuzzleTrigger");
+            Set(flow, "currentSubmitOwnerActorNumber", remoteActor);
+            properties["LockOwner"] = remoteActor;
+            Assert.That(Call(flow, "CanLocalPlayerSubmitCurrentAttempt"), Is.False);
+            object[] attempt = { trigger, null };
+            Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.False);
+            Assert.That(attempt[1], Is.EqualTo("A teammate is using this puzzle. Try again when they finish."));
+            Call(flow, "MarkLocalPuzzleReentryAccess", stage, remoteActor);
+            Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.True);
+            Assert.That(Call(flow, "CanLocalPlayerSubmitCurrentAttempt"), Is.False);
+            Call(flow, "ClearLocalPuzzleAccess");
+
+            Set(peer, "<IsInactive>k__BackingField", true);
+            Assert.That(Call(flow, "CanLocalPlayerSubmitCurrentAttempt"), Is.False,
+                "A stale room lock should not grant local submit authority");
+            properties["LockOwner"] = localActor;
+            Assert.That(Call(flow, "CanLocalPlayerSubmitCurrentAttempt"), Is.True);
+            Assert.That(Get(flow, "currentSubmitOwnerActorNumber"), Is.EqualTo(localActor));
+
+            Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.True);
+            Assert.That(Get(flow, "localPlayerHasActivePuzzleLock"), Is.True);
+            Call(flow, "MarkLocalPuzzleReentryAccess", stage, localActor);
+            Assert.That(Call(flow, "HasLocalPuzzleReentryAccess", stage, localActor), Is.True);
+            Assert.That(Call(flow, "HasLocalPuzzleReentryAccess", stage, remoteActor), Is.False);
+
+            Call(flow, "ClearLocalPuzzleAccess");
+            Assert.That(Get(flow, "localPlayerHasActivePuzzleLock"), Is.False);
+            Assert.That(Call(flow, "HasLocalPuzzleReentryAccess", stage, localActor), Is.False);
         }
 
         [UnityTest]

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
@@ -64,6 +65,219 @@ namespace SGH.Tests
             // Enable the validator alone; its parent stays inactive until dependencies are ready.
             manager.transform.SetParent(null);
             manager.gameObject.SetActive(true);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ActivityTwoDropsPreserveOccupiedSlotsAndSnapToEmptySlots(bool deferred)
+        {
+            Component origin = Slot("Activity2DropSlot", "synthetic", false);
+            Component occupied = Slot("Activity2DropSlot", "existing");
+            Transform existing = occupied.transform.GetChild(0);
+            Component empty = Slot("Activity2DropSlot", "synthetic", false);
+            Component card = Card(origin, "synthetic");
+            var rect = (RectTransform)card.transform;
+            var dragOrigin = new Vector2(31f, -12f);
+            var dragScale = new Vector2(0.7f, 0.8f);
+            rect.anchoredPosition = dragOrigin;
+            rect.localScale = dragScale;
+            Call(card, "RecordDragOrigin");
+
+            Transform dragLayer = Object("Drag canvas").transform;
+            rect.SetParent(dragLayer, false);
+            rect.anchoredPosition = new Vector2(200f, 100f);
+            rect.localScale = Vector3.one;
+            var eventSystem = Object("Drop event system").AddComponent<EventSystem>();
+            var drop = new PointerEventData(eventSystem) { pointerDrag = card.gameObject };
+            if (deferred)
+                Call(occupied, "CompleteDeferredDrop", card);
+            else
+                Call(occupied, "OnDrop", drop);
+
+            Assert.That(rect.parent, Is.SameAs(origin.transform));
+            Assert.That(rect.anchoredPosition, Is.EqualTo(dragOrigin));
+            Assert.That((Vector2)rect.localScale, Is.EqualTo(dragScale));
+            Assert.That(occupied.transform.childCount, Is.EqualTo(1));
+            Assert.That(occupied.transform.GetChild(0), Is.SameAs(existing));
+
+            var snapPosition = new Vector2(-15f, 20f);
+            var snapScale = new Vector2(0.6f, 0.9f);
+            Set(empty, "positionSnap", snapPosition);
+            Set(empty, "scaleSnap", snapScale);
+            rect.SetParent(dragLayer, false);
+            if (deferred)
+                Call(empty, "CompleteDeferredDrop", card);
+            else
+                Call(empty, "OnDrop", drop);
+
+            Assert.That(rect.parent, Is.SameAs(empty.transform));
+            Assert.That(rect.anchoredPosition, Is.EqualTo(snapPosition));
+            Assert.That((Vector2)rect.localScale, Is.EqualTo(snapScale));
+        }
+
+        [UnityTest]
+        public IEnumerator ActivityTwoDragFinalizerPreservesAnAcceptedDropAndReturnsAnOutsideDrop()
+        {
+            GameObject canvasObject = Object("Card drag canvas");
+            Canvas canvas = canvasObject.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            GameObject tray = Object("Card tray");
+            tray.transform.SetParent(canvas.transform, false);
+            Component origin = Slot("Activity2DropSlot", "synthetic", false);
+            origin.transform.SetParent(tray.transform, false);
+            Component destination = Slot("Activity2DropSlot", "synthetic", false);
+            destination.transform.SetParent(canvas.transform, false);
+            Component card = Card(origin, "synthetic");
+            Set(card, "canvas", canvas);
+            Set(card, "panel1GridLayout", tray.transform);
+            Set(card, "cardBehavior", Enum.Parse(Get(card, "cardBehavior").GetType(), "Activity2"));
+            var group = card.GetComponent<CanvasGroup>();
+            EventSystem eventSystem = Object("Card event system").AddComponent<EventSystem>();
+            var pointer = new PointerEventData(eventSystem)
+            {
+                position = new Vector2(140f, 180f),
+                pointerDrag = card.gameObject
+            };
+            Root.SetActive(true);
+            yield return null;
+
+            Call(card, "OnBeginDrag", pointer);
+            Assert.That(card.transform.parent, Is.SameAs(canvas.transform));
+            Assert.That(group.blocksRaycasts, Is.False);
+            pointer.position += new Vector2(25f, 15f);
+            Call(card, "OnDrag", pointer);
+            Call(card, "OnEndDrag", pointer);
+            Call(destination, "OnDrop", pointer);
+            yield return null;
+            yield return null;
+
+            Assert.That(card.transform.parent, Is.SameAs(destination.transform));
+            Assert.That(group.interactable && group.blocksRaycasts, Is.True);
+
+            Call(card, "OnBeginDrag", pointer);
+            Call(card, "OnEndDrag", pointer);
+            yield return null;
+            yield return null;
+
+            Assert.That(card.transform.parent, Is.SameAs(tray.transform));
+            Assert.That(group.interactable && group.blocksRaycasts, Is.True);
+        }
+
+        [TestCase("Default", false)]
+        [TestCase("Activity1", true)]
+        [TestCase("Activity1_2", false)]
+        [TestCase("Activity6", false)]
+        [TestCase("Activity9", false)]
+        public void OutsideDropRestoresTheDestinationForEachCardBehavior(string behavior, bool returnsToOrigin)
+        {
+            GameObject canvasObject = Object("Card drag layer");
+            Canvas canvas = canvasObject.AddComponent<Canvas>();
+            GameObject tray = Object("Card tray");
+            tray.transform.SetParent(canvas.transform, false);
+            Component origin = Slot("Activity2DropSlot", "synthetic", false);
+            origin.transform.SetParent(tray.transform, false);
+            Component card = Card(origin, "synthetic");
+            Set(card, "canvas", canvas);
+            Set(card, "trueHome", tray.transform);
+            Set(card, "panel1GridLayout", tray.transform);
+            Set(card, "cardBehavior", Enum.Parse(Get(card, "cardBehavior").GetType(), behavior));
+            Object("Event system").AddComponent<EventSystem>();
+            var rect = (RectTransform)card.transform;
+            var position = new Vector2(25f, -15f);
+            rect.anchoredPosition = position;
+            Call(card, "RecordDragOrigin");
+            Set(card, "lastSlotOrParent", origin.transform);
+            rect.SetParent(canvas.transform, false);
+            card.GetComponent<Image>().color = Color.red;
+            Root.SetActive(true);
+
+            Call(card, "HandleUnacceptedEndDrag");
+
+            Assert.That(rect.parent, Is.SameAs(returnsToOrigin ? origin.transform : tray.transform));
+            Assert.That(rect.anchoredPosition, Is.EqualTo(returnsToOrigin ? position : new Vector2(100f, -100f)));
+            Assert.That(card.GetComponent<Image>().color, Is.EqualTo(Color.white));
+        }
+
+        [UnityTest]
+        public IEnumerator DeniedPhotonOwnershipRestoresLocalPreviewWithoutOccupyingSlot()
+        {
+            Canvas canvas = Object("Card drag canvas").AddComponent<Canvas>();
+            Component origin = Slot("Activity2DropSlot", "synthetic", false);
+            Component target = Slot("Activity2DropSlot", "synthetic", false);
+            Component card = Card(origin, "synthetic");
+            Type viewType = card.GetType().GetField("pv", Members).FieldType;
+            Component view = card.gameObject.AddComponent(viewType);
+            Set(card, "canvas", canvas);
+            Root.SetActive(true);
+            yield return null;
+
+            Set(view, "<IsMine>k__BackingField", false);
+            var rect = (RectTransform)card.transform;
+            var position = new Vector2(17f, -21f);
+            rect.anchoredPosition = position;
+            Call(card, "RecordDragOrigin");
+            rect.SetParent(canvas.transform, false);
+            Set(card, "isDraggingLocal", true);
+            Set(card, "waitingForOwnership", true);
+            Call(card, "OnEndDrag", new object[] { null });
+            Assert.That(Call(card, "QueueDropUntilOwnershipTransferred", target), Is.True);
+            yield return null;
+            yield return null;
+            Assert.That(rect.parent, Is.SameAs(canvas.transform));
+
+            Call(card, "OnOwnershipTransferFailed", view, null);
+            yield return null;
+            yield return null;
+
+            Assert.That(rect.parent, Is.SameAs(origin.transform));
+            Assert.That(rect.anchoredPosition, Is.EqualTo(position));
+            Assert.That(target.transform.childCount, Is.Zero);
+            Assert.That(Get(card, "pendingDropSlot"), Is.Null);
+            Assert.That(card.GetComponent<CanvasGroup>().blocksRaycasts, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator ResetFlippedSymptomsCardRestoresFrontAndOriginalPosition()
+        {
+            Component origin = Slot("Activity1DropSlot", "synthetic", false);
+            Component destination = Slot("Activity1DropSlot", "synthetic", false);
+            Component card = Card(origin, "synthetic");
+            Image image = card.GetComponent<Image>();
+            var texture = new Texture2D(4, 2);
+            Sprite front = Sprite.Create(texture, new Rect(0, 0, 2, 2), Vector2.one * 0.5f);
+            Sprite back = Sprite.Create(texture, new Rect(2, 0, 2, 2), Vector2.one * 0.5f);
+            var originalPosition = new Vector3(13f, 9f, 0f);
+            Set(card, "cardBehavior", Enum.Parse(Get(card, "cardBehavior").GetType(), "Activity1"));
+            Set(card, "frontSprite", front);
+            Set(card, "backSprite", back);
+            Set(card, "originalParent", origin.transform);
+            Set(card, "originalPosition", originalPosition);
+            try
+            {
+                card.transform.SetParent(destination.transform, false);
+                card.transform.position = new Vector3(-10f, 16f, 0f);
+                Call(card, "ShowBack");
+                Assert.That(image.sprite, Is.SameAs(back));
+                Assert.That(Get(card, "isFlipped"), Is.True);
+                Call(card, "SetCardColorAndSync", Color.red);
+                Call(card, "MarkAcceptedThisDrag");
+
+                Call(card, "ResetCard");
+
+                Assert.That(card.transform.parent, Is.SameAs(origin.transform));
+                Assert.That(card.transform.position, Is.EqualTo(originalPosition));
+                Assert.That(image.sprite, Is.SameAs(front));
+                Assert.That(image.color, Is.EqualTo(Color.white));
+                Assert.That(Get(card, "isFlipped"), Is.False);
+                Assert.That(Get(card, "acceptedThisDrag"), Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(front);
+                UnityEngine.Object.Destroy(back);
+                UnityEngine.Object.Destroy(texture);
+            }
+            yield return null;
         }
 
         [UnityTest]

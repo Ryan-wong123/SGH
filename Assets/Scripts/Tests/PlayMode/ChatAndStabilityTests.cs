@@ -87,6 +87,51 @@ namespace SGH.Tests
         }
 
         [Test]
+        public void ChatKeepsDraftAndShowsStatusWhenSendCannotConnect()
+        {
+            Component chat = Chat();
+            var input = (TMP_InputField)Get(chat, "inputField");
+            var messages = (Transform)Get(chat, "chatContent");
+            input.text = " ";
+            Call(chat, "SendFromInputField");
+            Assert.That(messages.childCount, Is.Zero);
+
+            input.text = "Synthetic unsent draft";
+            Call(chat, "SendFromInputField");
+
+            Assert.That(input.text, Is.EqualTo("Synthetic unsent draft"));
+            Assert.That(messages.childCount, Is.EqualTo(1));
+            Assert.That(messages.GetChild(0).GetComponent<TMP_Text>().text, Does.Contain("Chat is still connecting"));
+        }
+
+        [Test]
+        public void CollapsedChatHidesMessagesAndLeavesAuthoredControlsVisible()
+        {
+            Component chat = Chat();
+            var panel = (GameObject)Get(chat, "chatPanel");
+            var messages = (Transform)Get(chat, "chatContent");
+            var badge = (GameObject)Get(chat, "unreadBadge");
+            GameObject controls = Object("Chat controls");
+            controls.transform.SetParent(panel.transform, false);
+            var collapse = Object("Collapse chat").AddComponent<Button>();
+            collapse.transform.SetParent(controls.transform, false);
+            ((TMP_InputField)Get(chat, "inputField")).transform.SetParent(controls.transform, false);
+            ((Button)Get(chat, "sendButton")).transform.SetParent(controls.transform, false);
+            badge.transform.SetParent(panel.transform, false);
+            messages.SetParent(panel.transform, false);
+            Set(chat, "collapseButton", collapse);
+
+            Set(chat, "isVisible", false);
+            Call(chat, "ApplyChatVisibility");
+            Assert.That(panel.activeSelf && controls.activeSelf && badge.activeSelf, Is.True);
+            Assert.That(messages.gameObject.activeSelf, Is.False);
+
+            Set(chat, "isVisible", true);
+            Call(chat, "ApplyChatVisibility");
+            Assert.That(messages.gameObject.activeSelf, Is.True);
+        }
+
+        [Test]
         public void ChatUiRebindingDoesNotDuplicateCollapseListenersAcrossSessions()
         {
             var chat = Chat(); var button = Object("Collapse").AddComponent<Button>(); Set(chat, "collapseButton", button);

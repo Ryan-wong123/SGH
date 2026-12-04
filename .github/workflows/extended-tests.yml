@@ -18,8 +18,6 @@ name: Extended Unity automation
     types:
     - opened
     - synchronize
-    - reopened
-    - ready_for_review
 permissions:
   contents: read
 concurrency:
@@ -40,11 +38,11 @@ jobs:
       env:
         SELECTION: ${{ inputs.suite }}
       run: "python3 - <<'PY'\nimport json, os\nfast = '-overrideTextureCompression forceUncompressed -overrideMaxTextureSize\
-        \ 256'\nrows = [\n {'suite':'live','assembly':'SGH.Tests.Live','category':'!KnownGap','testMode':'PlayMode','module':'base','importOptions':fast},\n\
+        \ 256'\nfull_detail = '-overrideTextureCompression forceUncompressed -overrideMaxTextureSize 2048'\nrows = [\n {'suite':'live','assembly':'SGH.Tests.Live','category':'!KnownGap','testMode':'PlayMode','module':'base','importOptions':fast},\n\
         \ {'suite':'journey','assembly':'SGH.Tests.System','category':'Journey','testMode':'PlayMode','module':'base','importOptions':fast},\n\
-        \ {'suite':'visual','assembly':'SGH.Tests.System','category':'Visual','testMode':'PlayMode','module':'base','importOptions':fast},\n\
+        \ {'suite':'visual','assembly':'SGH.Tests.System','category':'Visual','testMode':'PlayMode','module':'base','importOptions':full_detail},\n\
         \ {'suite':'soak','assembly':'SGH.Tests.System','category':'Soak','testMode':'PlayMode','module':'base','importOptions':fast},\n\
-        \ {'suite':'rendered','assembly':'SGH.Tests.System','category':'Journey','testMode':'Standalone','module':'linux-il2cpp','importOptions':fast},\n\
+        \ {'suite':'rendered','assembly':'SGH.Tests.System','category':'Journey','testMode':'Standalone','module':'linux-il2cpp','importOptions':full_detail},\n\
         \ {'suite':'standalone','assembly':'SGH.Tests.System','category':'Journey','testMode':'Standalone','module':'linux-il2cpp','importOptions':fast}\n\
         ]\nselection = os.environ.get('SELECTION') or 'all'\nrows = [r for r in rows if selection == 'all' or r['suite'] ==\
         \ selection]\nif not rows: raise SystemExit('Unknown suite')\nwith open(os.environ['GITHUB_OUTPUT'], 'a') as f: f.write('matrix='\
@@ -52,10 +50,9 @@ jobs:
   extended:
     name: Extended ${{ matrix.suite }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
     - name: Free disk space on GitHub-hosted runner
@@ -110,9 +107,9 @@ jobs:
       uses: actions/cache@v4
       with:
         path: Library
-        key: extended-v1-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/**',
+        key: extended-v2-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/**',
           'Assets/**') }}
-        restore-keys: extended-v1-${{ runner.os }}-${{ matrix.suite }}-
+        restore-keys: extended-v2-${{ runner.os }}-${{ matrix.suite }}-
     - name: Check disk space before Unity
       shell: bash
       run: 'df -h / /var/lib/docker "$GITHUB_WORKSPACE"
@@ -134,7 +131,7 @@ jobs:
         buildMethod: SGH.Tests.RenderedPlayerBuild.Linux
         versioning: None
         allowDirtyBuild: 'true'
-        customParameters: -overrideTextureCompression forceUncompressed -overrideMaxTextureSize 256 -job-worker-count 2
+        customParameters: ${{ matrix.importOptions }} -job-worker-count 2
     - name: Run two rendered clients with real desktop input
       if: matrix.suite == 'rendered'
       shell: bash

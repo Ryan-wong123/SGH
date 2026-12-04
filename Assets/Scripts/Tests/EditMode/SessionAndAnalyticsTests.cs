@@ -1,8 +1,11 @@
 using System;
 using System.Collections;
+using System.Linq;
 using System.Text;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace SGH.Tests
 {
@@ -13,6 +16,116 @@ namespace SGH.Tests
 
         [TearDown]
         public void RemoveSyntheticCredentials() { Call(RuntimeType("SessionSmtpCredentials"), "Clear"); }
+
+        [Test]
+        public void HomeEntryValidatesEachFieldAndMasksSyntheticPassword()
+        {
+            Component network = Component("Network");
+            TMP_InputField input = Input();
+            var placeholder = Object("Entry prompt").AddComponent<TextMeshProUGUI>();
+            input.placeholder = placeholder;
+            Button button = Object("Continue").AddComponent<Button>();
+            var label = Object("Button label").AddComponent<TextMeshProUGUI>();
+            label.transform.SetParent(button.transform, false);
+            Set(network, "usernameInput", input);
+            Set(network, "goToRoomListButton", button);
+
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(placeholder.text, Is.EqualTo("username is required"));
+            input.text = " Synthetic player ";
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(Get(network, "pendingUsername"), Is.EqualTo("Synthetic player"));
+            Assert.That(placeholder.text, Is.EqualTo("Sender Gmail address"));
+            Assert.That(input.contentType, Is.EqualTo(TMP_InputField.ContentType.EmailAddress));
+            Assert.That(label.text, Is.EqualTo("Continue"));
+
+            input.text = "invalid-sender";
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(Get(network, "homeEntryStep").ToString(), Is.EqualTo("SenderEmail"));
+            Assert.That(input.text, Is.Empty);
+            input.text = "sender@example.invalid";
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(placeholder.text, Is.EqualTo("Gmail app password"));
+            Assert.That(input.contentType, Is.EqualTo(TMP_InputField.ContentType.Password));
+
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(Get(network, "homeEntryStep").ToString(), Is.EqualTo("GmailAppPassword"));
+            input.text = "synthetic test password";
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(input.text, Is.Empty);
+            Assert.That(input.contentType, Is.EqualTo(TMP_InputField.ContentType.EmailAddress));
+            Assert.That(placeholder.text, Is.EqualTo("Recipient email (for the CSV)"));
+
+            input.text = "invalid-recipient";
+            Call(network, "HandleHomePanelContinue");
+            Assert.That(Get(network, "homeEntryStep").ToString(), Is.EqualTo("RecipientEmail"));
+            Assert.That(input.text, Is.Empty);
+        }
+
+        [TestCase("JoinFailedFoundActiveJoiner", "Your old connection is still active. Wait a moment, then retry.")]
+        [TestCase("JoinFailedWithRejoinerNotFound", "Rejoin failed. Your previous player slot may have expired.")]
+        public void ListedRejoinFailureExplainsRetryOrExpiredSlot(string codeName, string expected)
+        {
+            Component join = Component("JoinRoomManager");
+            var feedback = Object("Rejoin feedback").AddComponent<TextMeshProUGUI>();
+            Set(join, "joinRoomFeedbackText", feedback);
+            Set(join, "isAttemptingListedGameRejoin", true);
+            Type errorCode = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Photon.Realtime.ErrorCode")).Single(type => type != null);
+
+            Call(join, "OnJoinRoomFailed", Convert.ToInt16(Get(errorCode, codeName)), "Synthetic result");
+
+            Assert.That(feedback.text, Is.EqualTo(expected));
+            Assert.That(Get(join, "isAttemptingListedGameRejoin"), Is.False);
+        }
+
+        [TestCase(5, "wordSearchManager", "WordSearchManager", "Fluoroquinolones")]
+        [TestCase(9, "crosswordManager", "CrosswordManager", "Across clue 2=lispro")]
+        public void SolvedGridAnalyticsUsesTheAuthoredAnswerReference(
+            int stage, string managerField, string managerType, string expectedEntry)
+        {
+            Component flow = Component("PuzzleStateManager");
+            Component manager = Component(managerType);
+            Set(flow, managerField, manager);
+            Set(flow, "CurrentStage", Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), stage));
+
+            string snapshot = (string)Call(flow, "BuildCurrentAnswerSnapshot", true);
+
+            Assert.That(snapshot, Does.Contain(expectedEntry));
+            Assert.That(snapshot, Is.EqualTo(Call(manager, "GetCorrectAnswerSnapshot")));
+        }
+
+        [TestCase(4, "activity2PuzzleManager", "Activity2PuzzleManager", 2)]
+        [TestCase(6, "diaryPuzzleManager", "DiaryPuzzleManager", 3)]
+        [TestCase(10, "insulinPuzzleManager", "InsulinPuzzleManager", 2)]
+        [TestCase(11, "deathLapsesManager", "DeathLapsesManager", 2)]
+        public void AnalyticsUsesCurrentMultipartSectionOnlyForTheActivePuzzle(
+            int stage, string managerField, string managerType, int part)
+        {
+            Component flow = Component("PuzzleStateManager");
+            Component manager = Component(managerType);
+            Type stageType = RuntimeType("PuzzleStateManager+PuzzleStage");
+            Set(flow, "CurrentStage", Enum.ToObject(stageType, stage));
+            Assert.That(Call(flow, "GetCurrentPuzzleAnalyticsPart"), Is.EqualTo(0));
+            Set(flow, managerField, manager);
+            Assert.That(Call(flow, "GetCurrentPuzzleAnalyticsPart"), Is.EqualTo(1));
+
+            switch (stage)
+            {
+                case 6:
+                    Set(manager, "currentStage", part);
+                    break;
+                case 11:
+                    Set(manager, "stage1Completed", true);
+                    break;
+                default:
+                    Set(manager, "panel2", Object("Second puzzle part"));
+                    break;
+            }
+            Assert.That(Call(flow, "GetCurrentPuzzleAnalyticsPart"), Is.EqualTo(part));
+            Set(flow, "CurrentStage", Enum.ToObject(stageType, 3));
+            Assert.That(Call(flow, "GetCurrentPuzzleAnalyticsPart"), Is.EqualTo(0));
+        }
 
         [TestCase(null, false)]
         [TestCase("", false)]

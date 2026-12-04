@@ -8,6 +8,7 @@ UserSettings/
 # Generated gameplay/data analytics exports
 outputs/
 TestResults/
+/CodeCoverage/
 SGH.Tests.*.csproj
 obj/Debug/
 
