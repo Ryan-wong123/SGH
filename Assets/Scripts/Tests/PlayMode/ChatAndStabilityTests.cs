@@ -11,6 +11,82 @@ namespace SGH.Tests
     public class ChatAndStabilityTests : GameTestFixture
     {
         [Test]
+        public void ChatInitializesUiButDefersConnectingUntilNicknameIsAvailable()
+        {
+            Component chat = Chat();
+            var dropdown = Object("Chat channel").AddComponent<TMP_Dropdown>();
+            Set(chat, "channelDropdown", dropdown);
+            var photon = System.Array.Find(System.AppDomain.CurrentDomain.GetAssemblies(),
+                assembly => assembly.GetType("Photon.Pun.PhotonNetwork") != null)
+                .GetType("Photon.Pun.PhotonNetwork");
+            var nickname = photon.GetProperty("NickName");
+            object previous = nickname.GetValue(null);
+            try
+            {
+                nickname.SetValue(null, string.Empty);
+                Set(chat, "chatAppId", "synthetic-app-id");
+                Call(chat, "Start");
+                Assert.That(Get(chat, "hasStarted"), Is.True);
+                Assert.That(dropdown.options.Count, Is.EqualTo(1));
+                Assert.That(dropdown.options[0].text, Is.EqualTo(Get(chat.GetType(), "GlobalChannel")));
+                Assert.That(Get(chat, "chatClient"), Is.Null);
+                Call(chat, "Update");
+                Assert.That(Get(chat, "chatClient"), Is.Null);
+            }
+            finally
+            {
+                nickname.SetValue(null, previous);
+            }
+        }
+
+        [Test]
+        public void ChatProxyForwardsNonblankDraftWithoutLosingItDuringConnection()
+        {
+            Component host = Chat();
+            Component proxy = Component("ChatManager");
+            var chatType = host.GetType();
+            object previous = Get(chatType, "Instance");
+            var input = Input();
+            var messages = (Transform)Get(host, "chatContent");
+            Set(host, "inputField", input);
+            Set(proxy, "isProxy", true);
+            Set(chatType, "<Instance>k__BackingField", host);
+            try
+            {
+                Call(proxy, "SendFromInputField");
+                Assert.That(messages.childCount, Is.Zero);
+                input.text = "Synthetic draft";
+                Call(proxy, "SendFromInputField");
+                Assert.That(messages.childCount, Is.EqualTo(1));
+                Assert.That(messages.GetChild(0).GetComponent<TMP_Text>().text, Does.Contain("Chat is still connecting"));
+                Assert.That(input.text, Is.EqualTo("Synthetic draft"));
+
+                LogAssert.Expect(LogType.Log, "Connected to Photon Chat");
+                Call(host, "OnConnected");
+                LogAssert.Expect(LogType.Log, "Disconnected from Photon Chat");
+                Call(host, "OnDisconnected");
+                Assert.That(input.text, Is.EqualTo("Synthetic draft"));
+
+                Set(host, "isVisible", false);
+                Call(host, "OnGetMessages", "synthetic-room", new[] { "Synthetic teammate" },
+                    new object[] { "Public message" });
+                Assert.That(Get(host, "unreadCount"), Is.EqualTo(1));
+                Call(host, "OnPrivateMessage", "Synthetic teammate", "Private message", "synthetic-private");
+                Call(host, "OnStatusUpdate", "Synthetic teammate", 2, true, "Status text");
+                Assert.That(messages.childCount, Is.EqualTo(2));
+                Assert.That(Get(host, "unreadCount"), Is.EqualTo(1));
+
+                Call(proxy, "ToggleChatPanel");
+                Assert.That(Get(host, "isVisible"), Is.True);
+                Assert.That(Get(host, "unreadCount"), Is.Zero);
+            }
+            finally
+            {
+                Set(chatType, "<Instance>k__BackingField", previous);
+            }
+        }
+
+        [Test]
         public void FirstChatOnSharedSceneObjectCreatesOnlyADedicatedPersistentHost()
         {
             var type = RuntimeType("ChatManager"); object previous = Get(type, "Instance");
@@ -74,6 +150,26 @@ namespace SGH.Tests
         }
 
         [Test]
+        public void ChatKeepsUnreadCountWithoutABadgeAndUsesConfiguredMessageRow()
+        {
+            Component chat = Chat();
+            var panel = (GameObject)Get(chat, "chatPanel");
+            var messages = (Transform)Get(chat, "chatContent");
+            var row = Object("Authored message row");
+            row.AddComponent<TextMeshProUGUI>();
+            Set(chat, "chatMessagePrefab", row);
+            Set(chat, "unreadBadge", null);
+            Set(chat, "unreadText", null);
+            Set(chat, "isVisible", false);
+            Call(chat, "OnGetMessages", "synthetic-room", new[] { "Synthetic player" }, new object[] { "Test message" });
+            Assert.That(Get(chat, "unreadCount"), Is.EqualTo(1));
+            Assert.That(messages.childCount, Is.EqualTo(1));
+            Assert.That(messages.GetChild(0).name, Does.StartWith(row.name));
+            Assert.That(messages.GetChild(0).GetComponent<TMP_Text>().text, Does.Contain("Test message"));
+            Assert.That(panel.activeSelf, Is.True);
+        }
+
+        [Test]
         public void ChatIgnoresOtherChannelsAndClearsUnreadOnlyWhenOpened()
         {
             var chat = Chat(); Set(chat, "isVisible", false);
@@ -86,22 +182,110 @@ namespace SGH.Tests
             Assert.That(((GameObject)Get(chat, "unreadBadge")).activeSelf, Is.False);
         }
 
-        [Test]
-        public void ChatKeepsDraftAndShowsStatusWhenSendCannotConnect()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ChatKeepsDraftAndShowsStatusWhenSendCannotConnect(bool useSubmit)
         {
             Component chat = Chat();
             var input = (TMP_InputField)Get(chat, "inputField");
+            var send = (Button)Get(chat, "sendButton");
             var messages = (Transform)Get(chat, "chatContent");
+            Call(chat, "SetupUiBindings");
+            Call(chat, "SetupUiBindings");
             input.text = " ";
-            Call(chat, "SendFromInputField");
+            send.onClick.Invoke();
             Assert.That(messages.childCount, Is.Zero);
 
             input.text = "Synthetic unsent draft";
-            Call(chat, "SendFromInputField");
+            if (useSubmit)
+                input.onSubmit.Invoke(input.text);
+            else
+                send.onClick.Invoke();
 
             Assert.That(input.text, Is.EqualTo("Synthetic unsent draft"));
             Assert.That(messages.childCount, Is.EqualTo(1));
             Assert.That(messages.GetChild(0).GetComponent<TMP_Text>().text, Does.Contain("Chat is still connecting"));
+        }
+
+        [Test]
+        public void ChatFindsSceneControlsAndBindsTheAuthoredSendButton()
+        {
+            Component chat = Component("ChatManager");
+            Set(chat, "chatAppId", "");
+            GameObject panel = Object("Chat Box");
+            GameObject controls = Object("Chat controls");
+            controls.transform.SetParent(panel.transform, false);
+            TMP_InputField input = Input("unsent message", "Input Field Chat");
+            input.transform.SetParent(controls.transform, false);
+            Button send = Object("Send Button").AddComponent<Button>();
+            send.transform.SetParent(controls.transform, false);
+            Button collapse = Object("Collapsible Button").AddComponent<Button>();
+            collapse.transform.SetParent(controls.transform, false);
+            TMP_Dropdown channel = Object("Channel").AddComponent<TMP_Dropdown>();
+            channel.transform.SetParent(panel.transform, false);
+            GameObject badge = Object("Notification Badge");
+            badge.transform.SetParent(panel.transform, false);
+            TMP_Text count = Object("Unread text").AddComponent<TextMeshProUGUI>();
+            count.transform.SetParent(badge.transform, false);
+            ScrollRect scroll = Object("Scroll View").AddComponent<ScrollRect>();
+            scroll.transform.SetParent(panel.transform, false);
+            scroll.content = (RectTransform)Object("Messages").transform;
+            scroll.content.SetParent(scroll.transform, false);
+
+            Call(chat, "AutoWireMissingSceneReferences");
+            Call(chat, "SetupUiBindings");
+
+            Assert.That(Get(chat, "chatPanel"), Is.SameAs(panel));
+            Assert.That(Get(chat, "inputField"), Is.SameAs(input));
+            Assert.That(Get(chat, "sendButton"), Is.SameAs(send));
+            Assert.That(Get(chat, "channelDropdown"), Is.SameAs(channel));
+            Assert.That(Get(chat, "collapseButton"), Is.SameAs(collapse));
+            Assert.That(Get(chat, "unreadBadge"), Is.SameAs(badge));
+            Assert.That(Get(chat, "unreadText"), Is.SameAs(count));
+            Assert.That(Get(chat, "chatContent"), Is.SameAs(scroll.content));
+
+            send.onClick.Invoke();
+            Assert.That(scroll.content.childCount, Is.EqualTo(1));
+            Assert.That(input.text, Is.EqualTo("unsent message"));
+            collapse.onClick.Invoke();
+            Assert.That(scroll.gameObject.activeSelf, Is.False);
+            Assert.That(controls.activeSelf, Is.True);
+
+            Component replacement = Component("ChatManager", "Next scene chat");
+            TMP_InputField replacementInput = Input("next scene draft");
+            Button replacementSend = Object("Next scene send").AddComponent<Button>();
+            Set(replacement, "inputField", replacementInput);
+            Set(replacement, "sendButton", replacementSend);
+            Set(chat, "hasStarted", true);
+            Call(chat, "AbsorbSceneReferences", replacement);
+
+            Assert.That(Get(chat, "chatContent"), Is.SameAs(scroll.content));
+            Assert.That(channel.options.Count, Is.EqualTo(1));
+            Assert.That(Get(chat, "sendButton"), Is.SameAs(replacementSend));
+            replacementSend.onClick.Invoke();
+            Assert.That(scroll.content.childCount, Is.EqualTo(2));
+            Assert.That(replacementInput.text, Is.EqualTo("next scene draft"));
+        }
+
+        [Test]
+        public void ChatSubscriptionCallbacksKeepChannelStatusAndShowMembershipChanges()
+        {
+            Component chat = Chat();
+            var messages = (Transform)Get(chat, "chatContent");
+            object subscriptions = Get(chat, "subscribedChannels");
+            const string room = "synthetic-room";
+
+            Call(chat, "OnSubscribed", new[] { room }, new[] { true });
+            Assert.That(Call(subscriptions, "Contains", room), Is.True);
+            Call(chat, "OnUserSubscribed", room, "Teammate");
+            Call(chat, "OnUserUnsubscribed", room, "Teammate");
+            Call(chat, "OnUnsubscribed", (object)new[] { room });
+
+            Assert.That(Call(subscriptions, "Contains", room), Is.False);
+            Assert.That(messages.childCount, Is.EqualTo(3));
+            Assert.That(messages.GetChild(0).GetComponent<TMP_Text>().text, Does.Contain($"Joined {room} chat"));
+            Assert.That(messages.GetChild(1).GetComponent<TMP_Text>().text, Does.Contain($"Teammate joined {room}"));
+            Assert.That(messages.GetChild(2).GetComponent<TMP_Text>().text, Does.Contain($"Teammate left {room}"));
         }
 
         [Test]

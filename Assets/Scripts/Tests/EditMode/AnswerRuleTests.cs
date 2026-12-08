@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using TMPro;
 using UnityEngine;
@@ -8,6 +9,18 @@ namespace SGH.Tests
 {
     public class AnswerRuleTests : GameTestFixture
     {
+        private void ExpirePuzzleTimer(string stageName, string managerField, Component manager)
+        {
+            Component flow = Component("PuzzleStateManager");
+            object stage = System.Enum.Parse(RuntimeType("PuzzleStateManager+PuzzleStage"), stageName);
+            Set(flow, "CurrentStage", stage);
+            Set(flow, managerField, manager);
+
+            Call(flow, "OnTimerExpired");
+
+            Assert.That(Get(flow, "CurrentStage"), Is.EqualTo(stage));
+        }
+
         [TestCase("32", "32", false, true)]
         [TestCase(" 32 ", "32", false, true)]
         [TestCase("32.0", "32", false, true)]
@@ -55,7 +68,14 @@ namespace SGH.Tests
             Set(manager, "prescriptionAmount", input);
             Assert.That(Call(manager, "IsSolved"), Is.EqualTo(expected));
             Assert.That(input.image.color, Is.EqualTo(expected ? Color.green : Color.red));
-            Call(manager, "ResetPuzzle");
+            Component flow = Component("PuzzleStateManager");
+            Set(flow, "CurrentStage", System.Enum.Parse(RuntimeType("PuzzleStateManager+PuzzleStage"), "Puzzle8"));
+            GameObject panel = Object("Prescription panel");
+            input.transform.SetParent(panel.transform, false);
+            Set(flow, "currentPuzzlePanel", panel);
+            Assert.That(Call(flow, "BuildCurrentAnswerSnapshot", expected),
+                Is.EqualTo($"Input = {answer}".TrimEnd()));
+            ExpirePuzzleTimer("Puzzle8", "prescriptionManager", manager);
             Assert.That(input.text, Is.Empty);
             Assert.That(input.image.color, Is.EqualTo(Color.white));
         }
@@ -70,18 +90,30 @@ namespace SGH.Tests
         public void RiskTableRequiresEveryConfiguredAnswer(int wrongIndex)
         {
             var manager = Component("RiskTable");
+            Component flow = Component("PuzzleStateManager");
+            Set(flow, "CurrentStage", System.Enum.Parse(RuntimeType("PuzzleStateManager+PuzzleStage"), "Puzzle7"));
+            Set(flow, "risktableManager", manager);
+            GameObject panel = Object("Risk Table");
+            Set(flow, "currentPuzzlePanel", panel);
             IList entries = NestedList("RiskTable", "DropdownAnswer");
             int[] expected = { 1, 2, 1, 1, 1, 1 };
             for (int i = 0; i < expected.Length; i++)
             {
                 object entry = Nested("RiskTable", "DropdownAnswer");
-                Set(entry, "dropdown", Dropdown(i == wrongIndex ? 0 : expected[i]));
+                TMP_Dropdown dropdown = Dropdown(i == wrongIndex ? 0 : expected[i]);
+                dropdown.transform.SetParent(panel.transform, false);
+                Set(entry, "dropdown", dropdown);
                 Set(entry, "correctIndex", expected[i]);
                 entries.Add(entry);
             }
             Set(manager, "dropdowns", entries);
             Assert.That(Call(manager, "IsSolved"), Is.EqualTo(wrongIndex < 0));
-            Call(manager, "ResetPuzzle");
+            Assert.That(Call(flow, "BuildCurrentAnswerSnapshot", false), Is.EqualTo(
+                wrongIndex < 0 ? "No wrong answer selected" : $"Question {wrongIndex + 1} = Select"));
+            Assert.That(Call(flow, "BuildCurrentAnswerSnapshot", true),
+                Is.EqualTo(string.Join("; ", new[] { "Low", "High", "Low", "Low", "Low", "Low" }
+                    .Select((choice, index) => $"Question {index + 1} = {(index == wrongIndex ? "Select" : choice)}"))));
+            ExpirePuzzleTimer("Puzzle7", "risktableManager", manager);
             foreach (object entry in entries)
             {
                 var dropdown = (TMP_Dropdown)Get(entry, "dropdown");
@@ -108,34 +140,55 @@ namespace SGH.Tests
                     answers.Add(entry);
                 }
             Set(manager, "answers", answers);
+            Component flow = Component("PuzzleStateManager");
+            Set(flow, "diaryPuzzleManager", manager);
             for (int page = 1; page <= 3; page++)
             {
-                Call(manager, "GoToStage", page);
+                if (page == 2)
+                    Call(flow, "RPC_DiaryAdvanceToNextStage");
+                else
+                    Call(flow, "RPC_DiaryGoToStage", page);
                 for (int i = 0; i < panels.Length; i++) Assert.That(panels[i].activeSelf, Is.EqualTo(i == page - 1));
                 Assert.That(Call(manager, "SubmitDiaryStage").ToString(), Is.EqualTo(page == 3 ? "Completed" : "Advanced"));
                 Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(page));
             }
-            Call(manager, "ResetPuzzle");
+            ExpirePuzzleTimer("Puzzle6", "diaryPuzzleManager", manager);
             Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(1));
+            for (int i = 0; i < panels.Length; i++)
+                Assert.That(panels[i].activeSelf, Is.EqualTo(i == 0));
             foreach (object entry in answers) Assert.That(((TMP_InputField)Get(entry, "field")).text, Is.Empty);
         }
 
-        [Test]
-        public void DiaryWrongAnswerDoesNotAdvanceAndSnapshotOmitsCorrectAnswers()
+        [TestCase(2)]
+        [TestCase(3)]
+        public void DiaryWrongAnswerDoesNotAdvanceAndSnapshotOmitsCorrectAnswers(int page)
         {
             var manager = Component("DiaryPuzzleManager");
-            Set(manager, "stagePanels", new[] { Object("Page1") });
+            GameObject[] panels = { Object("Page1"), Object("Page2"), Object("Page3") };
+            Set(manager, "stagePanels", panels);
+            Input("inactive page").transform.SetParent(panels[0].transform, false);
             IList answers = NestedList("DiaryPuzzleManager", "AnswerItem");
             foreach (string value in new[] { "32", "99" })
             {
                 object entry = Nested("DiaryPuzzleManager", "AnswerItem");
-                Set(entry, "field", Input(value)); Set(entry, "stage", 1); Set(entry, "accepted", new[] { "32" });
+                TMP_InputField field = Input(value);
+                field.transform.SetParent(panels[page - 1].transform, false);
+                Set(entry, "field", field);
+                Set(entry, "stage", page);
+                Set(entry, "accepted", new[] { "32" });
                 answers.Add(entry);
             }
             Set(manager, "answers", answers);
+            Call(manager, "GoToStage", page);
             Assert.That(Call(manager, "SubmitDiaryStage").ToString(), Is.EqualTo("Incorrect"));
-            Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(1));
-            Assert.That(Call(manager, "GetWrongAnswerSnapshot"), Is.EqualTo("Question 2 = 99"));
+            Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(page));
+            Component flow = Component("PuzzleStateManager");
+            Set(flow, "CurrentStage", System.Enum.Parse(RuntimeType("PuzzleStateManager+PuzzleStage"), "Puzzle6"));
+            Set(flow, "diaryPuzzleManager", manager);
+            Set(flow, "currentPuzzlePanel", panels[0]);
+            Assert.That(Call(flow, "BuildCurrentAnswerSnapshot", false), Is.EqualTo("Question 2 = 99"));
+            Assert.That(Call(flow, "BuildCurrentAnswerSnapshot", true),
+                Is.EqualTo("Question 1 = 32; Question 2 = 99"));
         }
 
         [TestCase(0, false)]
@@ -164,7 +217,7 @@ namespace SGH.Tests
             }
             Set(manager, "pictureButtons", buttons);
             Assert.That(Call(manager, "IsSolved"), Is.EqualTo(expected));
-            Call(manager, "ResetPuzzle");
+            ExpirePuzzleTimer("Puzzle3", "pictureGridManager", manager);
             Assert.That(Call(manager, "IsSolved"), Is.False);
             foreach (Button button in buttons) Assert.That(button.interactable, Is.True);
         }

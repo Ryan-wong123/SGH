@@ -3,6 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using TMPro;
+using UnityEngine;
 
 namespace SGH.Tests
 {
@@ -57,6 +59,51 @@ namespace SGH.Tests
             foreach (byte retired in new byte[] { 41, 42, 43 })
                 Assert.DoesNotThrow(() => Call(receiver, "OnEvent", Message(retired, analytics)));
             Assert.DoesNotThrow(() => Call(receiver, "OnEvent", new object[] { null }));
+        }
+
+        [Test]
+        public void CrosswordHandlesUpdatesBeforeTheGridIsInitialized()
+        {
+            Component crossword = Component("CrosswordManager");
+            byte resultCode = (byte)Get(RuntimeType("SghPhotonEvents"), "CrosswordResult");
+            Type resultType = RuntimeType("CrosswordManager+CrosswordCellResultState");
+            Set(crossword, "gridSize", 2);
+            Assert.That(Get(crossword, "grid"), Is.Null);
+
+            Assert.DoesNotThrow(() => Call(crossword, "OnEvent",
+                Message(resultCode, new object[] { 0, 1, 1 })));
+            Assert.DoesNotThrow(() => Call(crossword.GetType(), "ApplyInputFieldResultColor",
+                null, Enum.Parse(resultType, "Correct")));
+            Assert.DoesNotThrow(() => Call(crossword, "SyncCellTextProperty", 0, 1, "A"));
+            Assert.That(Get(crossword, "grid"), Is.Null);
+        }
+
+        [Test]
+        public void CrosswordKeepsNewestLetterAndAppliesResultToItsCell()
+        {
+            Component crossword = Component("CrosswordManager");
+            Type cellType = RuntimeType("CrosswordCell");
+            Array grid = Array.CreateInstance(cellType, 2, 2);
+            TMP_InputField field = Input();
+            Component cell = field.gameObject.AddComponent(cellType);
+            Set(cell, "inputField", field);
+            grid.SetValue(cell, 1, 0);
+            Set(crossword, "gridSize", 2);
+            Set(crossword, "grid", grid);
+            Type events = RuntimeType("SghPhotonEvents");
+            byte textCode = (byte)Get(events, "CrosswordText");
+            byte resultCode = (byte)Get(events, "CrosswordResult");
+
+            Call(crossword, "OnEvent", Message(textCode, new object[] { 0, 1, "B", 2, 2 }));
+            Call(crossword, "OnEvent", Message(textCode, new object[] { 0, 1, "A", 2, 1 }));
+            Assert.That(field.text, Is.EqualTo("B"));
+            Call(crossword, "OnEvent", Message(resultCode, new object[] { 0, 1, 1 }));
+            Assert.That(field.image.color, Is.EqualTo(Color.green));
+
+            Call(crossword, "OnEvent", Message(textCode, new object[] { 1, 1, "C", 2, 3 }));
+            Call(crossword, "OnEvent", Message(resultCode, new object[] { 1, 1, 2 }));
+            Assert.That(field.text, Is.EqualTo("B"));
+            Assert.That(field.image.color, Is.EqualTo(Color.green));
         }
 
         [Test]

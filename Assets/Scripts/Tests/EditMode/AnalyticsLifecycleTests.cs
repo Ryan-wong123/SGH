@@ -37,6 +37,21 @@ namespace SGH.Tests
         }
 
         [Test]
+        public void SessionInputTrackingKeepsLatestValueAndIgnoresUnlabelledInputs()
+        {
+            int inputEvent = Convert.ToInt32(Get(RuntimeType("GameSessionCsvLogger"), "EventTypePlayerInput"));
+            foreach (string input in new[] { "Choice = first", "Choice = revised", "", "unlabelled", " = ignored" })
+                Call(logger, "ApplyEvent", inputEvent, "synthetic-room", 1, "Synthetic player", 3,
+                    false, 0d, input);
+
+            var stats = (IDictionary)Get(logger, "statsByKey");
+            Assert.That(stats.Count, Is.EqualTo(1));
+            var inputs = (IDictionary)Get(stats.Values.Cast<object>().Single(), "LatestInputsByControl");
+            Assert.That(inputs.Count, Is.EqualTo(1));
+            Assert.That(inputs["Choice"], Is.EqualTo("revised"));
+        }
+
+        [Test]
         public void RealCsvExportHasParseableSectionsCountsEscapingAndExclusions()
         {
             Answer(3, 0, false, "wrong,\"quoted\"\nline"); Answer(3, 0, true, "accepted");

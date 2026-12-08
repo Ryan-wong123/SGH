@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Linq;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -65,6 +66,73 @@ namespace SGH.Tests
             yield return null;
             network.GetProperty("OfflineMode").SetValue(null, savedOffline);
             Set(RuntimeType("GameSessionCsvLogger"), "<Instance>k__BackingField", savedLogger);
+        }
+
+        [UnityTest]
+        public IEnumerator MasterLockRequestCannotReplaceAnotherPlayersActiveLock()
+        {
+            yield return CreateOfflineRoom();
+            int localActor = (int)Get(Get(network, "LocalPlayer"), "ActorNumber");
+            int requestingActor = localActor + 1;
+            var properties = (IDictionary)Get(room, "CustomProperties");
+
+            Call(flow, "RPC_RequestLockFromMaster", requestingActor);
+            Assert.That(properties["PuzzleLocked"], Is.True);
+            Assert.That(properties["LockOwner"], Is.EqualTo(localActor));
+
+            properties["PuzzleLocked"] = false;
+            properties.Remove("LockOwner");
+            Call(flow, "RPC_RequestLockFromMaster", requestingActor);
+            Assert.That(properties["PuzzleLocked"], Is.True);
+            Assert.That(properties["LockOwner"], Is.EqualTo(requestingActor));
+
+            Call(flow, "RPC_RequestLockFromMaster", requestingActor);
+            Assert.That(properties["LockOwner"], Is.EqualTo(requestingActor));
+        }
+
+        [UnityTest]
+        public IEnumerator NewAttemptAcquiresRoomLockAndSpendsOnlyOneTurn()
+        {
+            yield return CreateOfflineRoom();
+            object local = Get(network, "LocalPlayer");
+            int actor = (int)Get(local, "ActorNumber");
+            object peer = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic waiting peer", actor + 1, false }, null);
+            ((IDictionary)Get(room, "Players")).Add(actor + 1, peer);
+            var roomProperties = (IDictionary)Get(room, "CustomProperties");
+            var localProperties = (IDictionary)Get(local, "CustomProperties");
+            const string played = "PlayedRound";
+            bool hadPlayed = localProperties.Contains(played);
+            object previousPlayed = localProperties[played];
+            try
+            {
+                Set(flow, "CurrentStage", Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 4));
+                roomProperties["Round"] = 4;
+                roomProperties["PuzzleLocked"] = false;
+                roomProperties["LockOwner"] = -1;
+                localProperties[played] = false;
+                object[] attempt = { Component("PuzzleTrigger"), null };
+
+                Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.True);
+                Assert.That(roomProperties["PuzzleLocked"], Is.True);
+                Assert.That(roomProperties["LockOwner"], Is.EqualTo(actor));
+                Assert.That(localProperties[played], Is.True);
+
+                Call(flow, "ClearLocalPuzzleAccess");
+                roomProperties["PuzzleLocked"] = false;
+                roomProperties["LockOwner"] = -1;
+                Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.False);
+                Assert.That(attempt[1], Does.Contain("already taken your turn"));
+                Assert.That(roomProperties["Round"], Is.EqualTo(4));
+                Assert.That(roomProperties["PuzzleLocked"], Is.False);
+            }
+            finally
+            {
+                if (hadPlayed)
+                    localProperties[played] = previousPlayed;
+                else
+                    localProperties.Remove(played);
+            }
         }
 
         [UnityTest]
@@ -196,6 +264,9 @@ namespace SGH.Tests
                 Assert.That(Call(manager, "GetPlayerIndex", local), Is.EqualTo(0));
                 Assert.That(Call(manager, "GetPlayerIndex", players[localActor + 2]), Is.EqualTo(1));
                 Assert.That(Call(manager, "GetPlayerIndex", players[localActor + 9]), Is.EqualTo(2));
+                object absent = Activator.CreateInstance(playerType, Members, null,
+                    new object[] { "Departed player", localActor + 10, false }, null);
+                Assert.That(Call(manager, "GetPlayerIndex", absent), Is.EqualTo(0));
             }
             finally
             {
@@ -204,6 +275,931 @@ namespace SGH.Tests
                 else
                     localProperties.Remove(key);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator LobbyShowsTheJoinedRoomAndTracksTeammateChanges()
+        {
+            yield return CreateOfflineRoom();
+            Component join = Component("JoinRoomManager");
+            Transform content = Object("Player list").transform;
+            GameObject labelTemplate = Object("Player label");
+            labelTemplate.AddComponent<Text>();
+            Text count = Object("Player count").AddComponent<Text>();
+            Set(join, "playerListContent", content);
+            Set(join, "playerListItemPrefab", labelTemplate);
+            Set(join, "playerCountText", count);
+            Button toggle = Object("Room list toggle").AddComponent<Button>();
+            Button start = Object("Start game").AddComponent<Button>();
+            GameObject listPanel = Object("Room list panel");
+            GameObject joinedPanel = Object("Joined room panel");
+            joinedPanel.SetActive(false);
+            start.gameObject.SetActive(false);
+            Set(join, "toggleRoomListPanelButton", toggle);
+            Set(join, "roomListPanel", listPanel);
+            Set(join, "roomPanel", joinedPanel);
+            Set(join, "startGameButton", start);
+            Set(join, "isCreatingFallbackRoom", true);
+            var passwordDisplay = Object("Room password label").AddComponent<TMPro.TextMeshProUGUI>();
+            Set(join, "roomPasswordDisplayText", passwordDisplay);
+            object local = Get(network, "LocalPlayer");
+            int actor = (int)Get(local, "ActorNumber") + 1;
+            object teammate = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic teammate", actor, false }, null);
+            var players = (IDictionary)Get(room, "Players");
+            string cacheKey = (string)Get(RuntimeType("Network"), "RejoinRoomPrefKey");
+            bool hadCache = PlayerPrefs.HasKey(cacheKey);
+            string previousRoom = PlayerPrefs.GetString(cacheKey);
+            try
+            {
+                var properties = (IDictionary)Get(room, "CustomProperties");
+                properties["RoomPassword"] = "synthetic-code";
+                Call(join, "OnJoinedRoom");
+                Assert.That(toggle.gameObject.activeSelf || listPanel.activeSelf, Is.False);
+                Assert.That(joinedPanel.activeSelf && start.gameObject.activeSelf, Is.True);
+                Assert.That(passwordDisplay.text, Is.EqualTo("Room Password: synthetic-code"));
+                Assert.That(properties["SessionOrganizerActorNumber"], Is.EqualTo(Get(local, "ActorNumber")));
+                Assert.That(Get(join, "isCreatingFallbackRoom"), Is.False);
+
+                players.Add(actor, teammate);
+                Call(join, "OnPlayerEnteredRoom", teammate);
+                yield return null;
+                Assert.That(content.GetComponentsInChildren<Text>(true).Select(label => label.text),
+                    Is.EquivalentTo(new[] { (string)Get(local, "NickName"), "Synthetic teammate" }));
+                Assert.That(count.text, Is.EqualTo($"2 / {Get(room, "MaxPlayers")} Players"));
+
+                players.Remove(actor);
+                Call(join, "OnPlayerLeftRoom", teammate);
+                yield return null;
+
+                Assert.That(content.GetComponentsInChildren<Text>(true).Select(label => label.text),
+                    Is.EqualTo(new[] { (string)Get(local, "NickName") }));
+                Assert.That(count.text, Is.EqualTo($"1 / {Get(room, "MaxPlayers")} Players"));
+            }
+            finally
+            {
+                players.Remove(actor);
+                if (hadCache)
+                    PlayerPrefs.SetString(cacheKey, previousRoom);
+                else
+                    PlayerPrefs.DeleteKey(cacheKey);
+                PlayerPrefs.Save();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ClueCloseVoteCountsOnlyForTheCurrentRoomRound()
+        {
+            yield return CreateOfflineRoom();
+            Component clue = Component("ClueUI");
+            object player = Get(network, "LocalPlayer");
+            Assert.That(Call(clue, "HasPlayerClickedClose", player), Is.False);
+            Call(clue, "EnsureCloseGateKeys", "Synthetic clue");
+            string roundKey = (string)Get(clue, "_clueCloseRoundPropertyKey");
+            string voteKey = (string)Call(clue, "BuildPlayerClosePropertyKey", Get(player, "ActorNumber"));
+            var properties = (IDictionary)Get(room, "CustomProperties");
+
+            Assert.That(Call(clue, "HasPlayerClickedClose", player), Is.False);
+            properties[roundKey] = 2;
+            properties[voteKey] = 1;
+            Assert.That(Call(clue, "HasPlayerClickedClose", player), Is.False);
+            properties[voteKey] = 2;
+            Assert.That(Call(clue, "HasPlayerClickedClose", player), Is.True);
+            properties[roundKey] = 3;
+            Assert.That(Call(clue, "HasPlayerClickedClose", player), Is.False);
+
+            Set(clue, "_currentPanel", Object("Active clue"));
+            Set(clue, "requireAllPlayersToClickClose", true);
+            int actor = (int)Get(player, "ActorNumber") + 1;
+            object peer = Activator.CreateInstance(player.GetType(), Members, null,
+                new object[] { "Synthetic clue voter", actor, false }, null);
+            var players = (IDictionary)Get(room, "Players");
+            players.Add(actor, peer);
+            try
+            {
+                Assert.That(Call(clue, "GetExpectedClosePlayerCount"), Is.EqualTo(2));
+                Assert.That(Call(clue, "GetRemainingPlayersCount"), Is.EqualTo(2));
+                Assert.That(Call(clue, "CalculateRemainingPlayersCountWithLocalVote", 2), Is.EqualTo(2));
+                Assert.That(Call(clue, "CalculateRemainingPlayersCountWithLocalVote", 3), Is.EqualTo(1));
+                string remainingKey = (string)Get(clue, "_clueRemainingPropertyKey");
+                Call(clue, "OnPlayerEnteredRoom", peer);
+                Assert.That(properties[remainingKey], Is.EqualTo(2));
+                Set(peer, "<IsInactive>k__BackingField", true);
+                Call(clue, "OnPlayerLeftRoom", peer);
+                Assert.That(properties[remainingKey], Is.EqualTo(1));
+                Set(peer, "<IsInactive>k__BackingField", false);
+                properties[remainingKey] = 1;
+                Assert.That(Call(clue, "GetDisplayedRemainingPlayersCount"), Is.EqualTo(1));
+                Set(clue, "_broadcastRemainingPlayers", 5);
+                Assert.That(Call(clue, "GetDisplayedRemainingPlayersCount"), Is.EqualTo(2));
+                properties[voteKey] = 3;
+                Assert.That(Call(clue, "GetRemainingPlayersCount"), Is.EqualTo(1));
+                Set(peer, "<IsInactive>k__BackingField", true);
+                Assert.That(Call(clue, "GetExpectedClosePlayerCount"), Is.EqualTo(1));
+                Assert.That(Call(clue, "GetRemainingPlayersCount"), Is.Zero);
+                Assert.That(Call(clue, "CalculateRemainingPlayersCountWithLocalVote", 3), Is.Zero);
+                Assert.That(Call(clue, "GetDisplayedRemainingPlayersCount"), Is.Zero);
+
+                var panel = (GameObject)Get(clue, "_currentPanel");
+                GameObject main = Object("Clue root");
+                panel.transform.SetParent(main.transform, false);
+                Set(clue, "mainRoot", main);
+                string closedKey = (string)Get(clue, "_clueClosedPropertyKey");
+                int callbacks = 0;
+                Set(clue, "_onClosed", (Action)(() => callbacks++));
+                Set(peer, "<IsInactive>k__BackingField", false);
+                var changed = (IDictionary)Activator.CreateInstance(properties.GetType());
+                properties.Remove(roundKey);
+                properties.Remove(voteKey);
+                Button close = Object("Shared clue close").AddComponent<Button>();
+                var closeLabel = Object("Shared close label").AddComponent<TextMeshProUGUI>();
+                closeLabel.transform.SetParent(close.transform, false);
+                Set(clue, "closeButton", close);
+                Set(clue, "_closeButtonLabel", closeLabel);
+                properties[roundKey] = 3;
+                Call(clue, "RefreshCloseButtonState");
+                Assert.That(close.interactable, Is.True);
+                Assert.That(closeLabel.text, Is.EqualTo("Close"));
+                changed["UnrelatedRoomProperty"] = 1;
+                Call(clue, "OnRoomPropertiesUpdate", changed);
+                Assert.That(close.interactable, Is.True);
+                Assert.That(closeLabel.text, Is.EqualTo("Close"));
+                Assert.That(properties.Contains(voteKey), Is.False);
+                changed.Clear();
+                Assert.That(Call(clue, "HasAnyPlayerClickedClose"), Is.False);
+                string peerKey = (string)Call(clue, "BuildPlayerClosePropertyKey", actor);
+                properties[peerKey] = 3;
+                Assert.That(Call(clue, "HasAnyPlayerClickedClose"), Is.True);
+                Set(peer, "<IsInactive>k__BackingField", true);
+                Assert.That(Call(clue, "HasAnyPlayerClickedClose"), Is.False);
+                Set(peer, "<IsInactive>k__BackingField", false);
+                properties.Remove(peerKey);
+                properties.Remove(roundKey);
+                Call(clue, "RefreshCloseButtonState");
+                Assert.That(close.interactable, Is.True);
+                Call(clue, "Hide", true);
+                Assert.That(Get(clue, "_pendingCloseClick"), Is.True);
+                Assert.That(properties.Contains(voteKey), Is.False);
+                Assert.That(panel.activeSelf, Is.True);
+                Assert.That(close.gameObject.activeSelf, Is.True);
+                Assert.That(close.interactable, Is.False);
+                Assert.That(closeLabel.text, Is.EqualTo("Waiting for remaining players to close"));
+                properties[roundKey] = 3;
+                changed[roundKey] = 3;
+                Call(clue, "OnRoomPropertiesUpdate", changed);
+                Assert.That(properties[voteKey], Is.EqualTo(3));
+                Assert.That(properties[remainingKey], Is.EqualTo(1));
+                Assert.That(closeLabel.text, Is.EqualTo("Waiting for (1 players to close)"));
+
+                properties[voteKey] = -1;
+                Call(clue, "Hide", true);
+                Assert.That(properties[voteKey], Is.EqualTo(3));
+                Assert.That(properties[remainingKey], Is.EqualTo(1));
+                Call(clue, "Hide", true);
+                Assert.That(properties[voteKey], Is.EqualTo(3));
+                Assert.That(properties.Contains(closedKey), Is.False);
+                Assert.That(panel.activeSelf, Is.True);
+                Assert.That(callbacks, Is.Zero);
+                main.SetActive(false);
+                panel.SetActive(false);
+                Call(clue, "LateUpdate");
+                Assert.That(main.activeSelf, Is.True);
+                Assert.That(panel.activeSelf, Is.True);
+
+                string peerVoteKey = (string)Call(clue, "BuildPlayerClosePropertyKey", actor);
+                properties[peerVoteKey] = 3;
+                Call(clue, "TryCompleteSharedCloseGate");
+                Assert.That(properties[closedKey], Is.True);
+                changed.Clear();
+                changed[closedKey] = true;
+                float previousTimeScale = Time.timeScale;
+                CursorLockMode previousCursorLock = Cursor.lockState;
+                bool previousCursorVisibility = Cursor.visible;
+                try
+                {
+                    Call(clue, "OnRoomPropertiesUpdate", changed);
+                    Call(clue, "OnRoomPropertiesUpdate", changed);
+                    Assert.That(panel.activeSelf, Is.False);
+                    Call(clue, "LateUpdate");
+                    Assert.That(main.activeSelf, Is.False);
+                    Assert.That(callbacks, Is.EqualTo(1));
+                    Assert.That(Call(clue, "GetRemainingPlayersCount"), Is.Zero);
+                    Assert.That(Call(clue, "GetExpectedClosePlayerCount"), Is.Zero);
+                    Assert.That(Call(clue, "CalculateRemainingPlayersCountWithLocalVote", 3), Is.Zero);
+                    Assert.That(Call(clue, "HasAnyPlayerClickedClose"), Is.False);
+                    Call(clue, "ResetLocalCloseState");
+                    Call(clue, "TryCompleteSharedCloseGate");
+                    Call(clue, "SetLocalPlayerCloseClicked", false);
+                    Call(clue, "OnPlayerLeftRoom", peer);
+                    Assert.That(properties[voteKey], Is.EqualTo(3));
+                    Assert.That(properties[closedKey], Is.True);
+                    Assert.That(callbacks, Is.EqualTo(1));
+
+                    ((IDictionary)Get(clue, "_panels")).Add("Synthetic clue", panel);
+                    Assert.That(Call(clue, "ShowById", "Synthetic clue", null), Is.True);
+                    Assert.That(main.activeSelf && panel.activeSelf, Is.True);
+                    Assert.That(properties[roundKey], Is.EqualTo(4));
+                    Assert.That(properties[closedKey], Is.False);
+                    Assert.That(properties[remainingKey], Is.EqualTo(2));
+                    Assert.That(Call(clue, "HasPlayerClickedClose", player), Is.False);
+                    Assert.That(Call(clue, "HasPlayerClickedClose", peer), Is.False);
+
+                    var receive = clue.GetType().GetMethod("OnEvent", Members);
+                    Type eventType = receive.GetParameters()[0].ParameterType;
+                    byte code = (byte)Get(RuntimeType("SghPhotonEvents"), "ClueCloseRemaining");
+                    string closeKey = (string)Get(clue, "_clueClosePropertyKey");
+                    void ReceiveRemaining(int round, int count)
+                    {
+                        object message = Activator.CreateInstance(eventType);
+                        Set(message, "Code", code);
+                        object parameters = Activator.CreateInstance(eventType.GetField("Parameters", Members).FieldType);
+                        parameters.GetType().GetProperty("Item").SetValue(parameters,
+                            new object[] { closeKey, round, count }, new object[] { (byte)245 });
+                        Set(message, "Parameters", parameters);
+                        Call(clue, "OnEvent", message);
+                    }
+
+                    Call(clue, "Hide", true);
+                    Assert.That(Get(clue, "_pendingCloseClick"), Is.True);
+                    ReceiveRemaining(3, 0);
+                    Assert.That(Get(clue, "_pendingCloseClick"), Is.True);
+                    Assert.That(Get(clue, "_broadcastRemainingPlayers"), Is.EqualTo(-1));
+                    ReceiveRemaining(4, 1);
+                    Assert.That(Get(clue, "_pendingCloseClick"), Is.False);
+                    Assert.That(Get(clue, "_broadcastRemainingPlayers"), Is.EqualTo(1));
+                    Assert.That(panel.activeSelf, Is.True);
+
+                    changed.Clear();
+                    changed["UnrelatedProperty"] = true;
+                    Set(clue, "_pendingCloseClick", true);
+                    Call(clue, "OnPlayerPropertiesUpdate", player, changed);
+                    Assert.That(Get(clue, "_pendingCloseClick"), Is.True);
+                    changed[closeKey] = 4;
+                    Call(clue, "OnPlayerPropertiesUpdate", player, changed);
+                    Assert.That(Get(clue, "_pendingCloseClick"), Is.False);
+
+                    properties[remainingKey] = 1;
+                    Set(clue, "_broadcastRemainingPlayers", -1);
+                    changed.Clear();
+                    changed[remainingKey] = 1;
+                    Call(clue, "OnRoomPropertiesUpdate", changed);
+                    Assert.That(Get(clue, "_broadcastRemainingPlayers"), Is.EqualTo(1));
+                    Assert.That(panel.activeSelf, Is.True);
+                }
+                finally
+                {
+                    Time.timeScale = previousTimeScale;
+                    Cursor.lockState = previousCursorLock;
+                    Cursor.visible = previousCursorVisibility;
+                }
+            }
+            finally
+            {
+                players.Remove(actor);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WordSearchReopeningRestoresRoomSelectionAndResetClearsIt()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Component manager = Component("WordSearchManager");
+            GameObject panel = Object("Word search grid");
+            GameObject staleTile = Object("Stale tile from scene");
+            staleTile.transform.SetParent(panel.transform, false);
+            GameObject template = Object("Letter cell template");
+            Component cell = template.AddComponent(RuntimeType("LetterCell"));
+            Set(cell, "backgroundImage", template.AddComponent<Image>());
+            var letter = Object("Letter text").AddComponent<TextMeshProUGUI>();
+            letter.transform.SetParent(template.transform, false);
+            Set(cell, "letterText", letter);
+            Set(manager, "gridPanel", panel);
+            Set(manager, "cellPrefab", template);
+            Set(manager, "gridSize", 4);
+            Type managerType = manager.GetType();
+            object previous = Get(managerType, "_activeInstance");
+            Set(managerType, "_activeInstance", null);
+            try
+            {
+                Root.SetActive(true);
+                yield return null;
+                yield return null;
+                Assert.That(staleTile == null, Is.True);
+                Assert.That(panel.transform.childCount, Is.EqualTo(16));
+                var grid = (Array)Get(manager, "grid");
+                Component chosen = (Component)grid.GetValue(1, 1);
+                Assert.That(Get(chosen, "IsSelected"), Is.False);
+                manager.gameObject.SetActive(false);
+                string key = (string)Call(managerType, "BuildCellStateKey", 1, 1);
+                var properties = (IDictionary)Get(room, "CustomProperties");
+                var update = (IDictionary)Activator.CreateInstance(properties.GetType());
+                Type result = RuntimeType("LetterCell+ResultVisualState");
+                update[key] = Call(managerType, "EncodeCellState", true, Enum.Parse(result, "Wrong"));
+                Publish(update);
+                Assert.That(Get(chosen, "IsSelected"), Is.False);
+
+                manager.gameObject.SetActive(true);
+                Assert.That(Get(chosen, "IsSelected"), Is.True);
+                Assert.That(Get(chosen, "CurrentResultState").ToString(), Is.EqualTo("Wrong"));
+                Call(manager, "ResetPuzzle");
+                yield return null;
+
+                var replacement = (Array)Get(manager, "grid");
+                Assert.That(chosen == null, Is.True);
+                Assert.That(Get(replacement.GetValue(1, 1), "IsSelected"), Is.False);
+                Assert.That(Get(replacement.GetValue(1, 1), "CurrentResultState").ToString(), Is.EqualTo("None"));
+                Assert.That(properties[key], Is.EqualTo(0));
+            }
+            finally
+            {
+                Root.SetActive(false);
+                Set(managerType, "_activeInstance", previous);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CrosswordResetClearsSavedLettersAndResultsForPlayableCells()
+        {
+            yield return CreateOfflineRoom();
+            Component crossword = Component("CrosswordManager");
+            GameObject panel = Object("Crossword grid");
+            TMP_InputField template = Input();
+            Component templateCell = template.gameObject.AddComponent(RuntimeType("CrosswordCell"));
+            Set(templateCell, "inputField", template);
+            Set(crossword, "gridParent", panel.transform);
+            Set(crossword, "cellPrefab", template.gameObject);
+            Call(crossword, "GenerateGrid");
+
+            Type crosswordType = crossword.GetType();
+            string textKey = (string)Call(crosswordType, "BuildCellPropertyKey", 2, 2);
+            string resultKey = (string)Call(crosswordType, "BuildCellResultPropertyKey", 2, 2);
+            string blockedKey = (string)Call(crosswordType, "BuildCellPropertyKey", 0, 0);
+            var properties = (IDictionary)Get(room, "CustomProperties");
+            var grid = (Array)Get(crossword, "grid");
+            var field = (TMP_InputField)Get(grid.GetValue(2, 2), "inputField");
+            char expected = ((char[,])Get(crossword, "solution"))[2, 2];
+            field.text = expected.ToString();
+            Assert.That(properties[textKey], Is.EqualTo(expected.ToString()));
+            Assert.That(Call(crossword, "CheckPuzzle"), Is.False);
+            Assert.That(properties[resultKey], Is.EqualTo(1));
+
+            field.SetTextWithoutNotify(string.Empty);
+            Call(crossword, "ApplyRoomSyncedTexts");
+            Assert.That(field.text, Is.EqualTo(expected.ToString()));
+            Call(crossword, "ResetPuzzle");
+            yield return null;
+
+            var replacement = (Array)Get(crossword, "grid");
+            var replacementField = (TMP_InputField)Get(replacement.GetValue(2, 2), "inputField");
+            Assert.That(field == null, Is.True);
+            Assert.That(replacementField.text, Is.Empty);
+            Assert.That(replacementField.interactable, Is.True);
+            Assert.That(properties[textKey], Is.EqualTo(string.Empty));
+            Assert.That(properties[resultKey], Is.EqualTo(0));
+            Assert.That(properties.Contains(blockedKey), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator PuzzleTriggerBlocksUnavailablePuzzleAndReopensWithoutRepeatingClue()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Component trigger = Component("PuzzleTrigger");
+            Component clue = Component("ClueUI");
+            Component view = trigger.gameObject.AddComponent(network.Assembly.GetType("Photon.Pun.PhotonView"));
+            Component highlight = trigger.gameObject.AddComponent(RuntimeType("HighlightEffect"));
+            GameObject puzzle = Object("Puzzle panel");
+            GameObject warning = Object("Blocked puzzle warning");
+            var message = Object("Blocked puzzle text").AddComponent<TextMeshProUGUI>();
+            message.transform.SetParent(warning.transform, false);
+            puzzle.SetActive(false);
+            Type stageType = RuntimeType("PuzzleStateManager+PuzzleStage");
+            object stage = Enum.ToObject(stageType, 4);
+            ((IDictionary)Get(flow, "stagePanels"))[stage] = puzzle;
+            Set(trigger, "clueUI", clue);
+            Set(trigger, "restrictToStage", true);
+            Set(trigger, "requiredStage", stage);
+            Set(trigger, "clueId", "missing-test-clue");
+            Set(trigger, "alreadyPlayedImage", warning);
+            Set(trigger, "warningMessage", message);
+            Type clueType = clue.GetType();
+            object previousClue = Get(clueType, "Instance");
+            CursorLockMode previousLock = Cursor.lockState;
+            bool previousVisibility = Cursor.visible;
+            float previousTimeScale = Time.timeScale;
+            Set(clueType, "Instance", null);
+
+            try
+            {
+                Root.SetActive(true);
+                Assert.That(Call(network, "AllocateViewID", view), Is.True);
+                LogAssert.Expect(LogType.Warning, "PuzzleTrigger: PuzzleStateManager is not assigned.");
+                Call(trigger, "Interact");
+                Set(trigger, "puzzleStateManager", flow);
+                Assert.That(Call(trigger, "GetInteractionPrompt"), Is.Empty);
+                Call(trigger, "Highlight");
+                Assert.That(Get(highlight, "scaleCoroutine"), Is.Null);
+                Call(trigger, "Interact");
+                Assert.That(warning.activeSelf, Is.False);
+                Assert.That(puzzle.activeSelf, Is.False);
+
+                Set(trigger, "restrictToStage", false);
+                Call(trigger, "Interact");
+                Assert.That(warning.activeSelf, Is.True);
+                Assert.That(message.text, Is.EqualTo("Open the chestbox before starting the syringe puzzle."));
+                Assert.That(puzzle.activeSelf, Is.False);
+
+                Set(flow, "CurrentStage", stage);
+                Set(trigger, "restrictToStage", true);
+                Call(trigger, "Highlight");
+                object grow = Get(highlight, "scaleCoroutine");
+                Assert.That(grow, Is.Not.Null);
+                Call(trigger, "Unhighlight");
+                Assert.That(Get(highlight, "scaleCoroutine"), Is.Not.SameAs(grow));
+                LogAssert.Expect(LogType.Warning, "[PuzzleTrigger] ClueUI missing or clue id not found: 'missing-test-clue'");
+                Call(trigger, "Interact");
+                Assert.That(puzzle.activeSelf, Is.True);
+                Assert.That(Get(trigger, "clueAlreadyViewed"), Is.True);
+
+                puzzle.SetActive(false);
+                Call(trigger, "Interact");
+                Assert.That(puzzle.activeSelf, Is.True);
+
+                puzzle.SetActive(false);
+                Set(trigger, "startWithClue", false);
+                Call(trigger, "Interact");
+                Assert.That(puzzle.activeSelf, Is.True);
+
+                puzzle.SetActive(false);
+                object player = Get(network, "LocalPlayer");
+                object messageInfo = Activator.CreateInstance(
+                    network.Assembly.GetType("Photon.Pun.PhotonMessageInfo"), player, 0, view);
+                Call(trigger, "RPC_RequestShowClue", "missing-test-clue", messageInfo);
+                Assert.That(puzzle.activeSelf, Is.True);
+                Assert.That(Get(flow, "currentSubmitOwnerActorNumber"), Is.EqualTo(Get(player, "ActorNumber")));
+
+                Time.timeScale = 0f;
+                Call(trigger, "ClosePuzzle");
+                Assert.That(Time.timeScale, Is.EqualTo(1f));
+                Assert.That(Cursor.visible, Is.False);
+            }
+            finally
+            {
+                Root.SetActive(false);
+                Set(clueType, "Instance", previousClue);
+                Cursor.lockState = previousLock;
+                Cursor.visible = previousVisibility;
+                Time.timeScale = previousTimeScale;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WorldPickupAddsInventoryItemOpensClueAndRemovesObject()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Component pickup = Component("PickupItem");
+            Component inventory = Component("InventorySystem");
+            Component inventoryUI = Component("InventoryUIManager");
+            Component popup = Component("CluePopupUI");
+            Component clueUI = Component("ClueUI");
+            GameObject clueRoot = Object("Shared clue root");
+            GameObject cluePanel = Object("Shared clue panel");
+            cluePanel.transform.SetParent(clueRoot.transform, false);
+            Set(clueUI, "mainRoot", clueRoot);
+            Set(clueUI, "requireAllPlayersToClickClose", false);
+            GameObject content = Object("Closed inventory");
+            content.SetActive(false);
+            Set(inventoryUI, "contentParent", content.transform);
+            var panel = Object("Pickup notice panel").AddComponent<CanvasGroup>();
+            var message = Object("Pickup notice text").AddComponent<TextMeshProUGUI>();
+            message.transform.SetParent(panel.transform, false);
+            Set(popup, "panel", panel);
+            Set(popup, "message", message);
+            Set(pickup, "itemName", "Synthetic supply");
+            Set(pickup, "sharedDisplayId", "  supply-clue  ");
+
+            Type inventoryType = inventory.GetType();
+            Type inventoryUIType = inventoryUI.GetType();
+            Type popupType = popup.GetType();
+            Type clueType = clueUI.GetType();
+            object oldInventory = Get(inventoryType, "Instance");
+            object oldInventoryUI = Get(inventoryUIType, "Instance");
+            object oldPopup = Get(popupType, "Instance");
+            object oldClue = Get(clueType, "Instance");
+            float oldTimeScale = Time.timeScale;
+            CursorLockMode oldCursorLock = Cursor.lockState;
+            bool oldCursorVisible = Cursor.visible;
+            Set(inventoryType, "Instance", null);
+            Set(inventoryUIType, "Instance", null);
+            Set(popupType, "Instance", null);
+            Set(clueType, "Instance", null);
+
+            try
+            {
+                Root.SetActive(true);
+                ((IDictionary)Get(clueUI, "_panels")).Add("supply-clue", cluePanel);
+                Assert.That(clueRoot.activeSelf, Is.False);
+                Component view = (Component)Get(pickup, "photonView");
+                Assert.That(Call(network, "AllocateViewID", view), Is.True);
+                Assert.That(Call(pickup, "GetInteractionPrompt"), Is.EqualTo("Press E to pick up Synthetic supply"));
+                Assert.That(Call(inventory, "HasItem", "Synthetic supply"), Is.False);
+
+                Call(pickup, "Interact");
+                yield return null;
+                Assert.That(Call(inventory, "HasItem", "Synthetic supply"), Is.True);
+                Assert.That(message.text, Is.EqualTo("Picked up: Synthetic supply"));
+                Assert.That(cluePanel.activeInHierarchy, Is.True);
+                Assert.That(pickup == null, Is.True);
+            }
+            finally
+            {
+                Root.SetActive(false);
+                Set(inventoryType, "Instance", oldInventory);
+                Set(inventoryUIType, "Instance", oldInventoryUI);
+                Set(popupType, "Instance", oldPopup);
+                Set(clueType, "Instance", oldClue);
+                Time.timeScale = oldTimeScale;
+                Cursor.lockState = oldCursorLock;
+                Cursor.visible = oldCursorVisible;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator QueueBoardOwnerAppliesTextAndFlashThroughPhoton()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Component board = Component("QueueNumberDisplay");
+            Type photonViewType = network.Assembly.GetType("Photon.Pun.PhotonView");
+            Component photonView = board.gameObject.AddComponent(photonViewType);
+            var label = Object("Queue board label").AddComponent<TextMeshProUGUI>();
+            Set(board, "label", label);
+            Set(board, "alphaRange", new Vector2(0.5f, 0.5f));
+
+            Root.SetActive(true);
+            Assert.That(Call(network, "AllocateViewID", photonView), Is.True);
+            Assert.That(Get(photonView, "IsMine"), Is.True);
+
+            Call(board, "SetDisplayText", "Queue 007");
+            Call(board, "SetFlash", true);
+            yield return null;
+            yield return null;
+            Assert.That(label.text, Is.EqualTo("Queue 007"));
+            Assert.That(label.color.a, Is.EqualTo(0.5f).Within(0.01f));
+
+            Call(board, "SetDisplayText", (object)null);
+            Call(board, "SetFlash", false);
+            Assert.That(label.text, Is.Empty);
+            Assert.That(label.color.a, Is.EqualTo(1f));
+        }
+
+        [UnityTest]
+        public IEnumerator CorrectKeypadCodeAddsConfiguredRewardToInventory()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Component keypad = Component("NavKeypad.Keypad");
+            Type photonViewType = network.Assembly.GetType("Photon.Pun.PhotonView");
+            Component photonView = keypad.gameObject.AddComponent(photonViewType);
+            Component inventory = Component("InventorySystem");
+            Component inventoryUI = Component("InventoryUIManager");
+            GameObject content = Object("Inventory content");
+            GameObject row = Object("Inventory row template");
+            row.AddComponent<Text>();
+            row.SetActive(false);
+            inventoryUI.gameObject.SetActive(false);
+            Set(inventoryUI, "contentParent", content.transform);
+            Set(inventoryUI, "itemPrefab", row);
+            Set(keypad, "keyName", "Synthetic keypad reward");
+            Set(keypad, "keypadCombo", 7);
+
+            Type inventoryType = inventory.GetType();
+            Type inventoryUIType = inventoryUI.GetType();
+            object oldInventory = Get(inventoryType, "Instance");
+            object oldInventoryUI = Get(inventoryUIType, "Instance");
+            Set(inventoryType, "Instance", null);
+            Set(inventoryUIType, "Instance", null);
+            try
+            {
+                Root.SetActive(true);
+                Assert.That(Call(network, "AllocateViewID", photonView), Is.True);
+                Assert.That(Call(inventory, "HasItem", "Synthetic keypad reward"), Is.False);
+
+                Call(keypad, "AddInput", "7");
+                Call(keypad, "AddInput", "enter");
+                yield return null;
+                Assert.That(Get(keypad, "accessWasGranted"), Is.True);
+                Assert.That(Call(inventory, "HasItem", "Synthetic keypad reward"), Is.False);
+                Assert.That(content.transform.childCount, Is.Zero);
+
+                inventoryUI.gameObject.SetActive(true);
+                yield return new WaitUntil(
+                    () => content.transform.childCount == 1,
+                    TimeSpan.FromSeconds(3), () => Assert.Fail("Keypad reward did not appear."));
+
+                Assert.That(Call(inventory, "HasItem", "Synthetic keypad reward"), Is.True);
+                Assert.That(content.transform.GetChild(0).GetComponent<Text>().text,
+                    Is.EqualTo("Synthetic keypad reward"));
+            }
+            finally
+            {
+                Root.SetActive(false);
+                Set(inventoryType, "Instance", oldInventory);
+                Set(inventoryUIType, "Instance", oldInventoryUI);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CreateRoomRecordsOrganizerAndRetryReusesTheRequest()
+        {
+            yield return CreateOfflineRoom();
+            Call(network, "LeaveRoom", false);
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Component manager = Component("CreateRoomManager");
+            TMP_InputField name = Input("Synthetic creation room");
+            var capacity = Object("Room capacity").AddComponent<Dropdown>();
+            capacity.options.Add(new Dropdown.OptionData("4"));
+            Button create = Object("Create room").AddComponent<Button>();
+            Button toggle = Object("Room form toggle").AddComponent<Button>();
+            GameObject panel = Object("Room form");
+            Set(manager, "roomNameInput", name);
+            Set(manager, "maxPlayersDropdown", capacity);
+            Set(manager, "createRoomButton", create);
+            Set(manager, "togglecreateRoomPanelButton", toggle);
+            Set(manager, "createRoomPanel", panel);
+            string cacheKey = (string)Get(RuntimeType("Network"), "RejoinRoomPrefKey");
+            bool hadCache = PlayerPrefs.HasKey(cacheKey);
+            string oldCache = PlayerPrefs.GetString(cacheKey);
+            float oldTimeScale = Time.timeScale;
+            var oldRandom = UnityEngine.Random.state;
+            try
+            {
+                Time.timeScale = 1f;
+                Root.SetActive(true);
+                yield return null;
+                create.onClick.Invoke();
+                object created = Get(network, "CurrentRoom");
+                Assert.That(Get(created, "Name"), Is.EqualTo("Synthetic creation room"));
+                Assert.That(panel.activeSelf, Is.False);
+                Assert.That(Get(manager, "isCreatingRoom"), Is.False);
+                var properties = (IDictionary)Get(created, "CustomProperties");
+                int organizer = (int)Get(Get(network, "LocalPlayer"), "ActorNumber");
+                Assert.That(properties["SessionOrganizerActorNumber"], Is.EqualTo(organizer));
+                int otherOrganizer = organizer + 1;
+                properties["SessionOrganizerActorNumber"] = otherOrganizer;
+                Call(manager, "OnJoinedRoom");
+                Assert.That(properties["SessionOrganizerActorNumber"], Is.EqualTo(otherOrganizer));
+                string password = (string)Get(manager, "cachedRoomPassword");
+                Assert.That(password, Does.Match("^[A-HJ-NP-Z2-9]{6}$"));
+
+                Call(network, "LeaveRoom", false);
+                panel.SetActive(true);
+                name.text = "Edited after original request";
+                LogAssert.Expect(LogType.Error, "Failed to create room: Synthetic failure trying to create room again....");
+                Call(manager, "OnCreateRoomFailed", (short)1, "Synthetic failure");
+                yield return new WaitUntil(() => (bool)Get(network, "InRoom"),
+                    TimeSpan.FromSeconds(5), () => Assert.Fail("Room creation did not retry."));
+                Assert.That(Get(Get(network, "CurrentRoom"), "Name"), Is.EqualTo("Synthetic creation room"));
+                Assert.That(Get(manager, "cachedRoomPassword"), Is.EqualTo(password));
+                Assert.That(panel.activeSelf, Is.False);
+            }
+            finally
+            {
+                Root.SetActive(false);
+                Time.timeScale = oldTimeScale;
+                UnityEngine.Random.state = oldRandom;
+                if (hadCache) PlayerPrefs.SetString(cacheKey, oldCache);
+                else PlayerPrefs.DeleteKey(cacheKey);
+                PlayerPrefs.Save();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ChatRefreshesRoomChannelEvenWhenSceneControlsAreMissing()
+        {
+            yield return CreateOfflineRoom();
+            Component chat = Component("ChatManager");
+            Set(chat, "chatAppId", string.Empty);
+            var channel = Object("Channel").AddComponent<TMP_Dropdown>();
+            Set(chat, "channelDropdown", channel);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            Assert.That(scene.name, Is.Not.EqualTo("Lobby"));
+
+            LogAssert.Expect(LogType.Warning,
+                "ChatManager is missing scene UI references. Assign the manual chat box UI in the inspector.");
+            Call(chat, "OnActiveSceneChanged", scene, scene);
+            Assert.That(channel.options.Single().text, Is.EqualTo(Get(room, "Name")));
+            Call(chat, "OnJoinedRoom");
+            Assert.That(channel.options.Single().text, Is.EqualTo(Get(room, "Name")));
+
+            Call(network, "LeaveRoom", false);
+            Call(chat, "OnLeftRoom");
+            Assert.That(channel.options.Single().text, Is.EqualTo(Get(chat.GetType(), "GlobalChannel")));
+            var subscriptions = Get(chat, "subscribedChannels");
+            Call(subscriptions, "Add", "Synthetic previous subscription");
+            Type cause = network.Assembly.GetType("Photon.Pun.MonoBehaviourPunCallbacks")
+                .GetMethods().Single(method => method.Name == "OnDisconnected").GetParameters()[0].ParameterType;
+            Call(chat, "OnDisconnected", Enum.ToObject(cause, 0));
+            Assert.That(Get(subscriptions, "Count"), Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator ValidHomeFormPublishesPlayerTagAndShowsRoomList()
+        {
+            yield return CreateOfflineRoom();
+            Component lobby = Component("Network");
+            Component join = Component("JoinRoomManager");
+            TMP_InputField input = Input();
+            GameObject home = Object("Home panel");
+            GameObject roomList = Object("Room list");
+            Button toggle = Object("Room list toggle").AddComponent<Button>();
+            roomList.SetActive(false);
+            toggle.gameObject.SetActive(false);
+            Set(lobby, "usernameInput", input);
+            Set(lobby, "goToRoomListButton", Object("Continue").AddComponent<Button>());
+            Set(lobby, "homePanel", home);
+            Set(lobby, "joinRoomManager", join);
+            Set(join, "roomListPanel", roomList);
+            Set(join, "toggleRoomListPanelButton", toggle);
+
+            var nickname = network.GetProperty("NickName");
+            object previousName = nickname.GetValue(null);
+            Type credentials = RuntimeType("SessionSmtpCredentials");
+            string[] credentialFields = { "senderEmail", "appPassword", "recipientEmail" };
+            object[] previousCredentials = credentialFields.Select(field => Get(credentials, field)).ToArray();
+            try
+            {
+                Call(credentials, "Clear");
+                foreach (string value in new[]
+                {
+                    "Synthetic organizer", "sender@example.invalid", "synthetic password", "receiver@example.invalid"
+                })
+                {
+                    input.text = value;
+                    Call(lobby, "HandleHomePanelContinue");
+                }
+                Assert.That(home.activeSelf, Is.False);
+                Assert.That(roomList.activeSelf, Is.True);
+                Assert.That(toggle.gameObject.activeSelf, Is.True);
+                var tags = (IDictionary)Get(Get(network, "LocalPlayer"), "CustomProperties");
+                Assert.That(tags["PlayerTag"], Is.EqualTo("Synthetic organizer"));
+            }
+            finally
+            {
+                nickname.SetValue(null, previousName);
+                for (int i = 0; i < credentialFields.Length; i++)
+                    Set(credentials, credentialFields[i], previousCredentials[i]);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LobbyJoinGuardsLeaveDisconnectedAndOfflineClientsOutOfLobby()
+        {
+            Type lobbyType = RuntimeType("Network");
+            Assert.That(Call(lobbyType, "TryJoinLobby"), Is.False);
+            yield return CreateOfflineRoom();
+            Component lobby = Component("Network");
+            Call(network, "LeaveRoom", false);
+            Call(lobby, "EnsureLobbyJoined");
+            Assert.That(Get(network, "OfflineMode"), Is.True);
+            Assert.That(Get(network, "InLobby"), Is.False);
+            Assert.That(Get(network, "InRoom"), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator LobbyPublishesRenamedPlayerTagAndIgnoresBlankNickname()
+        {
+            yield return CreateOfflineRoom();
+            Type lobbyNetwork = RuntimeType("Network");
+            var nickname = network.GetProperty("NickName");
+            object oldNickname = nickname.GetValue(null);
+            var properties = (IDictionary)Get(Get(network, "LocalPlayer"), "CustomProperties");
+            string tagKey = (string)Get(lobbyNetwork, "PlayerTagPropertyKey");
+            bool hadTag = properties.Contains(tagKey);
+            object oldTag = properties[tagKey];
+            try
+            {
+                nickname.SetValue(null, "Synthetic display name");
+                Call(lobbyNetwork, "ApplyLocalPlayerTag");
+                Assert.That(properties[tagKey], Is.EqualTo("Synthetic display name"));
+
+                nickname.SetValue(null, "Synthetic renamed player");
+                Call(lobbyNetwork, "ApplyLocalPlayerTag");
+                Assert.That(properties[tagKey], Is.EqualTo("Synthetic renamed player"));
+
+                nickname.SetValue(null, " ");
+                Call(lobbyNetwork, "ApplyLocalPlayerTag");
+                Assert.That(properties[tagKey], Is.EqualTo("Synthetic renamed player"));
+            }
+            finally
+            {
+                nickname.SetValue(null, oldNickname);
+                if (hadTag) properties[tagKey] = oldTag;
+                else properties.Remove(tagKey);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator GameplayMembershipChangesRefreshRoomCacheAndCleanUpInactivePeers()
+        {
+            yield return CreateOfflineRoom();
+            Component manager = Component("GameManager");
+            object local = Get(network, "LocalPlayer");
+            int actor = (int)Get(local, "ActorNumber") + 1;
+            object teammate = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic teammate", actor, false }, null);
+            Type networkType = RuntimeType("Network");
+            string cacheKey = (string)Get(networkType, "RejoinRoomPrefKey");
+            bool hadCache = PlayerPrefs.HasKey(cacheKey);
+            string oldCache = PlayerPrefs.GetString(cacheKey);
+            try
+            {
+                PlayerPrefs.SetString(cacheKey, "Stale room");
+                Call(manager, "OnPlayerEnteredRoom", teammate);
+                Assert.That(Call(networkType, "GetCachedRoomName"), Is.EqualTo(Get(room, "Name")));
+
+                PlayerPrefs.SetString(cacheKey, "Stale room");
+                Call(manager, "OnPlayerLeftRoom", teammate);
+                Assert.That(Call(networkType, "GetCachedRoomName"), Is.EqualTo(Get(room, "Name")));
+
+                Set(teammate, "<IsInactive>k__BackingField", true);
+                LogAssert.Expect(LogType.Log, $"Destroyed player model for inactive actor {actor}.");
+                Call(manager, "OnPlayerLeftRoom", teammate);
+            }
+            finally
+            {
+                if (hadCache) PlayerPrefs.SetString(cacheKey, oldCache);
+                else PlayerPrefs.DeleteKey(cacheKey);
+                PlayerPrefs.Save();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MissingExitDestinationLeavesGameplayRoomIntact()
+        {
+            yield return CreateOfflineRoom();
+            Type managerType = RuntimeType("GameManager");
+            object previousDestination = Get(managerType, "pendingSceneAfterLeavingRoom");
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+
+            LogAssert.Expect(LogType.Warning, "Cannot leave room because no target scene was provided.");
+            Call(managerType, "LeaveRoomAndLoadScene", " ");
+            Assert.That(Get(network, "InRoom"), Is.True);
+            Assert.That(Get(network, "CurrentRoom"), Is.SameAs(room));
+            Assert.That(Get(managerType, "pendingSceneAfterLeavingRoom"), Is.EqualTo(previousDestination));
+            Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), Is.EqualTo(scene));
+        }
+
+        [UnityTest]
+        public IEnumerator ExistingLocalAvatarPreventsASecondSpawn()
+        {
+            yield return CreateOfflineRoom();
+            Component manager = Component("GameManager");
+            Component avatar = Component("PlayerController", "Existing avatar");
+            Type viewType = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Photon.Pun.PhotonView"))
+                .Single(type => type != null);
+            Component view = avatar.gameObject.AddComponent(viewType);
+            avatar.transform.SetParent(null, false);
+            try
+            {
+                Set(view, "<IsMine>k__BackingField", false);
+                Assert.That(Call(manager, "HasLocalPlayerModel"), Is.False);
+                Set(view, "<IsMine>k__BackingField", true);
+                Assert.That(Call(manager, "HasLocalPlayerModel"), Is.True);
+
+                var pending = (IEnumerator)Call(manager, "SpawnWhenSceneReady");
+                Assert.That(pending.MoveNext(), Is.True);
+                Assert.That(pending.MoveNext(), Is.False);
+                Assert.That(Get(manager, "hasSpawned"), Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(avatar.gameObject);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator PendingSpawnStopsWhenTheGameManagerIsDisabled()
+        {
+            yield return CreateOfflineRoom();
+            Component manager = Component("GameManager");
+            Set(manager, "hasSpawned", true);
+            var pending = (IEnumerator)Call(manager, "SpawnWhenSceneReady");
+
+            Assert.That(pending.MoveNext(), Is.True);
+            Assert.That(pending.Current, Is.TypeOf<WaitForSeconds>());
+            Assert.That(pending.MoveNext(), Is.False);
+            Assert.That(Get(manager, "spawnRoutine"), Is.Null);
+            Assert.That(Get(manager, "hasSpawned"), Is.False);
         }
 
         [UnityTest]
@@ -232,7 +1228,9 @@ namespace SGH.Tests
             Assert.That(Call(flow, "CanLocalPlayerSubmitCurrentAttempt"), Is.False);
             Call(flow, "ClearLocalPuzzleAccess");
 
+            Assert.That(Call(flow, "GetRandomActiveActorNumber", localActor), Is.EqualTo(remoteActor));
             Set(peer, "<IsInactive>k__BackingField", true);
+            Assert.That(Call(flow, "GetRandomActiveActorNumber", localActor), Is.EqualTo(-1));
             Assert.That(Call(flow, "CanLocalPlayerSubmitCurrentAttempt"), Is.False,
                 "A stale room lock should not grant local submit authority");
             properties["LockOwner"] = localActor;
@@ -241,6 +1239,12 @@ namespace SGH.Tests
 
             Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.True);
             Assert.That(Get(flow, "localPlayerHasActivePuzzleLock"), Is.True);
+            properties["PuzzleLocked"] = false;
+            properties["LockOwner"] = -1;
+            Assert.That(Call(flow, "TryBeginAttempt", attempt), Is.True,
+                "The active local attempt can reopen after its room lock is released.");
+            Assert.That(properties["PuzzleLocked"], Is.True);
+            Assert.That(properties["LockOwner"], Is.EqualTo(localActor));
             Call(flow, "MarkLocalPuzzleReentryAccess", stage, localActor);
             Assert.That(Call(flow, "HasLocalPuzzleReentryAccess", stage, localActor), Is.True);
             Assert.That(Call(flow, "HasLocalPuzzleReentryAccess", stage, remoteActor), Is.False);
@@ -349,6 +1353,27 @@ namespace SGH.Tests
             Call(flow, "RefreshInsulinRoomState");
             Assert.That(Get(insulin, "CurrentPart"), Is.EqualTo(2));
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator IncorrectSyringeShowsFeedbackWithoutSchedulingAndAllowsRetry()
+        {
+            yield return CreateOfflineRoom();
+            var dropdown = (TMP_Dropdown)Get(insulin, "syringeDropdown");
+            Graphic feedback = dropdown.targetGraphic;
+            Set(insulin, "wrongColor", Color.red);
+            Set(insulin, "correctColor", Color.green);
+            int correct = (int)Get(insulin, "correctSyringeIndex");
+
+            Call(flow, "RequestInsulinPart2Transition", 0);
+            Assert.That(feedback.color, Is.EqualTo(Color.red));
+            Assert.That(Properties()["SGH_Insulin_AdvanceAt"], Is.EqualTo(0d));
+            Assert.That(Get(insulin, "CurrentPart"), Is.EqualTo(1));
+
+            Call(flow, "RequestInsulinPart2Transition", correct);
+            Assert.That(feedback.color, Is.EqualTo(Color.green));
+            Assert.That(Properties()["SGH_Insulin_AdvanceAt"],
+                Is.GreaterThan((double)Get(network, "Time")));
         }
 
         [UnityTest]

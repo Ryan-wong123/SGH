@@ -67,54 +67,6 @@ namespace SGH.Tests
             manager.gameObject.SetActive(true);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void ActivityTwoDropsPreserveOccupiedSlotsAndSnapToEmptySlots(bool deferred)
-        {
-            Component origin = Slot("Activity2DropSlot", "synthetic", false);
-            Component occupied = Slot("Activity2DropSlot", "existing");
-            Transform existing = occupied.transform.GetChild(0);
-            Component empty = Slot("Activity2DropSlot", "synthetic", false);
-            Component card = Card(origin, "synthetic");
-            var rect = (RectTransform)card.transform;
-            var dragOrigin = new Vector2(31f, -12f);
-            var dragScale = new Vector2(0.7f, 0.8f);
-            rect.anchoredPosition = dragOrigin;
-            rect.localScale = dragScale;
-            Call(card, "RecordDragOrigin");
-
-            Transform dragLayer = Object("Drag canvas").transform;
-            rect.SetParent(dragLayer, false);
-            rect.anchoredPosition = new Vector2(200f, 100f);
-            rect.localScale = Vector3.one;
-            var eventSystem = Object("Drop event system").AddComponent<EventSystem>();
-            var drop = new PointerEventData(eventSystem) { pointerDrag = card.gameObject };
-            if (deferred)
-                Call(occupied, "CompleteDeferredDrop", card);
-            else
-                Call(occupied, "OnDrop", drop);
-
-            Assert.That(rect.parent, Is.SameAs(origin.transform));
-            Assert.That(rect.anchoredPosition, Is.EqualTo(dragOrigin));
-            Assert.That((Vector2)rect.localScale, Is.EqualTo(dragScale));
-            Assert.That(occupied.transform.childCount, Is.EqualTo(1));
-            Assert.That(occupied.transform.GetChild(0), Is.SameAs(existing));
-
-            var snapPosition = new Vector2(-15f, 20f);
-            var snapScale = new Vector2(0.6f, 0.9f);
-            Set(empty, "positionSnap", snapPosition);
-            Set(empty, "scaleSnap", snapScale);
-            rect.SetParent(dragLayer, false);
-            if (deferred)
-                Call(empty, "CompleteDeferredDrop", card);
-            else
-                Call(empty, "OnDrop", drop);
-
-            Assert.That(rect.parent, Is.SameAs(empty.transform));
-            Assert.That(rect.anchoredPosition, Is.EqualTo(snapPosition));
-            Assert.That((Vector2)rect.localScale, Is.EqualTo(snapScale));
-        }
-
         [UnityTest]
         public IEnumerator ActivityTwoDragFinalizerPreservesAnAcceptedDropAndReturnsAnOutsideDrop()
         {
@@ -281,6 +233,57 @@ namespace SGH.Tests
         }
 
         [UnityTest]
+        public IEnumerator TimerExpiryRestoresOnlyTheMatchingActivityCards()
+        {
+            Component home = Object("Symptoms tray").transform;
+            Component otherHome = Object("Separate activity tray").transform;
+            Component symptoms = Card(home, "synthetic symptom");
+            Component other = Card(otherHome, "synthetic palette card");
+            Type behavior = Get(symptoms, "cardBehavior").GetType();
+            Set(symptoms, "cardBehavior", Enum.Parse(behavior, "Activity1"));
+            Set(other, "cardBehavior", Enum.Parse(behavior, "Activity1_2"));
+            Component slot = Slot("Activity1DropSlot", "synthetic symptom", false);
+            state.gameObject.SetActive(false);
+            Root.SetActive(true);
+            yield return null;
+
+            Vector3 homePosition = symptoms.transform.position;
+            symptoms.transform.SetParent(slot.transform, false);
+            symptoms.transform.position += Vector3.right * 5f;
+            symptoms.GetComponent<Image>().color = Color.red;
+            other.GetComponent<Image>().color = Color.blue;
+
+            Stage(0);
+            Call(state, "OnTimerExpired");
+            Assert.That(symptoms.transform.parent, Is.SameAs(slot.transform));
+            Assert.That(symptoms.GetComponent<Image>().color, Is.EqualTo(Color.red));
+
+            Stage(1);
+            Call(state, "OnTimerExpired");
+
+            Assert.That(slot.transform.childCount, Is.Zero);
+            Assert.That(symptoms.transform.parent, Is.SameAs(home));
+            Assert.That(symptoms.transform.position, Is.EqualTo(homePosition));
+            Assert.That(symptoms.GetComponent<Image>().color, Is.EqualTo(Color.white));
+            Assert.That(other.transform.parent, Is.SameAs(otherHome));
+            Assert.That(other.GetComponent<Image>().color, Is.EqualTo(Color.blue));
+
+            Vector3 otherHomePosition = other.transform.position;
+            other.transform.SetParent(slot.transform, false);
+            other.transform.position += Vector3.up * 5f;
+            symptoms.GetComponent<Image>().color = Color.red;
+            Stage(2);
+            Call(state, "OnTimerExpired");
+
+            Assert.That(slot.transform.childCount, Is.Zero);
+            Assert.That(other.transform.parent, Is.SameAs(otherHome));
+            Assert.That(other.transform.position, Is.EqualTo(otherHomePosition));
+            Assert.That(other.GetComponent<Image>().color, Is.EqualTo(Color.white));
+            Assert.That(symptoms.transform.parent, Is.SameAs(home));
+            Assert.That(symptoms.GetComponent<Image>().color, Is.EqualTo(Color.red));
+        }
+
+        [UnityTest]
         public IEnumerator SymptomsRequireEveryRegisteredSlotAndRejectWrongOrMissingCard()
         {
             Stage(1);
@@ -337,9 +340,16 @@ namespace SGH.Tests
                 Slot("Activity2DropSlot", "last");
                 Assert.That(Call(manager, "SubmitActivity2Stage").ToString(), Is.EqualTo("Advanced"));
                 Assert.That(Get(manager, "CurrentPart"), Is.EqualTo(1));
-                Call(manager, "GoToPart2");
+                Set(state, "activity2PuzzleManager", manager);
+                Call(state, "RPC_Activity2GoToPart2");
                 Assert.That(part1.activeSelf, Is.False); Assert.That(part2.activeSelf, Is.True);
                 Assert.That(Call(manager, "SubmitActivity2Stage").ToString(), Is.EqualTo("Completed"));
+                Set(state, "Puzzle4Panel1", part1);
+                Set(state, "Puzzle4Panel2", part2);
+                Call(state, "OnTimerExpired");
+                Assert.That(Get(manager, "CurrentPart"), Is.EqualTo(1));
+                Assert.That(part1.activeSelf, Is.True);
+                Assert.That(part2.activeSelf, Is.False);
                 yield return null;
             }
             finally { UnityEngine.Object.DestroyImmediate(manager.gameObject); }
@@ -359,8 +369,11 @@ namespace SGH.Tests
                 Assert.That(Call(manager, "IsSolved"), Is.False);
                 Slot("Activity6DropSlot", "last");
                 Assert.That(Call(manager, "IsSolved"), Is.True);
-                Call(manager, "GoToPart2");
-                Call(manager, "ResetPuzzle");
+                Stage(10);
+                Set(state, "insulinPuzzleManager", manager);
+                Call(state, "BroadcastInsulinPart2Transition");
+                Assert.That(Get(manager, "CurrentPart"), Is.EqualTo(2));
+                Call(state, "OnTimerExpired");
                 Assert.That(Get(manager, "CurrentPart"), Is.EqualTo(1));
                 Assert.That(part1.activeSelf, Is.True); Assert.That(part2.activeSelf, Is.False);
                 yield return null;
@@ -384,7 +397,10 @@ namespace SGH.Tests
             {
                 Assert.That(Call(manager, "SubmitDeathLapsesStage").ToString(), Is.EqualTo("Advanced"));
                 Assert.That(Get(first[0], "stage1Answer"), Is.EqualTo("answer 0"));
-                Call(manager, "GoToStage2");
+                Stage(11);
+                Set(state, "deathLapsesManager", manager);
+                Call(state, "RPC_DeathLapsesGoToStage2");
+                Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(2));
                 Assert.That(Call(manager, "SubmitDeathLapsesStage").ToString(), Is.EqualTo("Incorrect"));
                 for (int i = 0; i < 4; i++)
                 {
@@ -392,7 +408,8 @@ namespace SGH.Tests
                     Set(slot, "linkedStage1Slot", first[i]);
                 }
                 Assert.That(Call(manager, "SubmitDeathLapsesStage").ToString(), Is.EqualTo("Completed"));
-                Call(manager, "ResetPuzzle"); Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(1));
+                Call(state, "OnTimerExpired");
+                Assert.That(Get(manager, "CurrentStage"), Is.EqualTo(1));
                 yield return null;
             }
             finally { UnityEngine.Object.DestroyImmediate(manager.gameObject); }

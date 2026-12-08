@@ -15,6 +15,47 @@ namespace SGH.Tests
     public class SharedControlAndWorldTests : GameTestFixture
     {
         [Test]
+        public void QueueBoardReplicatesFormattedNumberAndFlashState()
+        {
+            Component sender = Component("QueueNumberDisplay");
+            Component receiver = Component("QueueNumberDisplay");
+            var label = Object("Queue board label").AddComponent<TextMeshProUGUI>();
+            var renderer = receiver.gameObject.AddComponent<MeshRenderer>();
+            Set(receiver, "label", label);
+            Set(receiver, "cubeRenderer", renderer);
+            Set(receiver, "alphaRange", new Vector2(0.4f, 0.4f));
+            Set(receiver, "emissionRange", new Vector2(0.5f, 0.5f));
+            Call(sender, "Awake");
+            Call(receiver, "Awake");
+
+            var photon = sender.GetType().GetField("pv", Members).FieldType.Assembly;
+            Type streamType = photon.GetType("Photon.Pun.PhotonStream", true);
+            object message = Activator.CreateInstance(photon.GetType("Photon.Pun.PhotonMessageInfo", true));
+            object writer = Activator.CreateInstance(streamType, true, null);
+            Call(writer, "SetWriteStream", new List<object>(), 0);
+            Call(sender, "SetNumber", 7, 3, "Queue ", " → room");
+            Call(sender, "SetFlash", true);
+            Call(sender, "OnPhotonSerializeView", writer, message);
+            object reader = Activator.CreateInstance(streamType, false, Call(writer, "ToArray"));
+            Call(receiver, "OnPhotonSerializeView", reader, message);
+            Call(receiver, "Update");
+
+            var properties = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(properties);
+            Assert.That(label.text, Is.EqualTo("Queue 007 → room"));
+            Assert.That(label.color.a, Is.EqualTo(0.4f).Within(0.01f));
+            Assert.That(properties.GetColor("_EmissionColor").r, Is.EqualTo(0.5f).Within(0.01f));
+
+            Call(receiver, "RPC_SetDisplayText", "Proceed");
+            Call(receiver, "RPC_SetFlash", false);
+            Call(receiver, "Update");
+            renderer.GetPropertyBlock(properties);
+            Assert.That(label.text, Is.EqualTo("Proceed"));
+            Assert.That(label.color.a, Is.EqualTo(1f));
+            Assert.That(properties.GetColor("_EmissionColor").r, Is.Zero);
+        }
+
+        [Test]
         public void InputReplicationRejectsDuplicateAndOutOfOrderSequencesPerActor()
         {
             TMP_InputField input = Input();
