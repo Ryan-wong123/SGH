@@ -70,6 +70,8 @@ Puzzle 11 part 1 normally compares each card with the answer just stored from th
 
 ## Cooperative attempts and transitions
 
+Starting a new game shuffles the starting card trays for Puzzles 1, 2, 4, the insulin steps (Puzzle 8 in the Canvas), and both parts of 11. Players in the same game see the same card order, and retrying a puzzle restores that game's starting arrangement.
+
 A world trigger requests an attempt from `PuzzleStateManager`. The master manages the room lock and actor owner. Opening a puzzle is broadcast to all participants. Supported controls let teammates contribute, while the designated owner receives managed Submit buttons. The lock controls attempts/submission, not exclusive ownership of every input.
 
 Starting marks `PlayedRound`. The owner can close/reopen the same attempt; clients already granted re-entry can reopen that shared attempt too. Others trying to start a held attempt receive a temporary warning. Successful main-stage completion releases the lock. When all active players have used their turn, the master increments `Round` and clients clear played flags. Wrong submissions do not automatically release the lock.

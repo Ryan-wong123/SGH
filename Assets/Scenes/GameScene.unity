@@ -419,6 +419,7 @@ GameObject:
   - component: {fileID: 3431205}
   - component: {fileID: 3431204}
   - component: {fileID: 3431206}
+  - component: {fileID: 2900000004}
   m_Layer: 5
   m_Name: Right Slot All Symptons
   m_TagString: Panel1
@@ -76115,6 +76116,7 @@ GameObject:
   - component: {fileID: 1200996393}
   - component: {fileID: 1200996392}
   - component: {fileID: 1200996391}
+  - component: {fileID: 2900000005}
   m_Layer: 5
   m_Name: Second Answers
   m_TagString: Panel1
@@ -81878,6 +81880,7 @@ GameObject:
   - component: {fileID: 1283897284}
   - component: {fileID: 1283897283}
   - component: {fileID: 1283897282}
+  - component: {fileID: 2900000002}
   m_Layer: 5
   m_Name: Top All Steps
   m_TagString: Panel1
@@ -114322,6 +114325,7 @@ GameObject:
   - component: {fileID: 1707974240}
   - component: {fileID: 1707974239}
   - component: {fileID: 1707974238}
+  - component: {fileID: 2900000006}
   m_Layer: 5
   m_Name: Puzzle Selection Area
   m_TagString: Panel1
@@ -137218,6 +137222,7 @@ GameObject:
   - component: {fileID: 2010036959}
   - component: {fileID: 2010036958}
   - component: {fileID: 2010036957}
+  - component: {fileID: 2900000001}
   m_Layer: 5
   m_Name: First answers
   m_TagString: Panel1
@@ -143348,6 +143353,7 @@ GameObject:
   - component: {fileID: 2084935628}
   - component: {fileID: 2084935627}
   - component: {fileID: 2084935626}
+  - component: {fileID: 2900000003}
   m_Layer: 5
   m_Name: Left Slot Bears
   m_TagString: Panel1
@@ -154791,6 +154797,78 @@ MeshRenderer:
   m_SortingOrder: 0
   m_MaskInteraction: 0
   m_AdditionalVertexStreams: {fileID: 0}
+--- !u!114 &2900000001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2010036955}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 50268c91ee554dcabae9d504992ebce0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!114 &2900000002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1283897280}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 50268c91ee554dcabae9d504992ebce0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!114 &2900000003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2084935624}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 50268c91ee554dcabae9d504992ebce0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!114 &2900000004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3431202}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 50268c91ee554dcabae9d504992ebce0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!114 &2900000005
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1200996389}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 50268c91ee554dcabae9d504992ebce0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!114 &2900000006
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1707974236}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 50268c91ee554dcabae9d504992ebce0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -189,6 +189,70 @@ namespace SGH.Tests
         }
 
         [UnityTest]
+        public IEnumerator GridTrayDisplaysShuffledOrderAfterLayoutAndReset()
+        {
+            GameObject tray = Object("Grid tray");
+            var layout = tray.AddComponent<GridLayoutGroup>();
+            layout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            layout.constraintCount = 2;
+            var firstCard = (RectTransform)Card(tray.transform, "first").transform;
+            var secondCard = (RectTransform)Card(tray.transform, "second").transform;
+            tray.AddComponent(RuntimeType("DraggableCardShuffler"));
+
+            try
+            {
+                tray.transform.SetParent(null, false);
+                yield return null;
+                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)tray.transform);
+                Assert.That(secondCard.anchoredPosition.x, Is.LessThan(firstCard.anchoredPosition.x));
+
+                secondCard.SetParent(Root.transform, false);
+                Call(secondCard.GetComponent(RuntimeType("DraggableCard")), "ResetCard");
+                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)tray.transform);
+                Assert.That(secondCard.anchoredPosition.x, Is.LessThan(firstCard.anchoredPosition.x));
+            }
+            finally
+            {
+                tray.transform.SetParent(Root.transform, false);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ShuffledTrayKeepsItsOrderOnReopenAndReset()
+        {
+            GameObject tray = Object("Card tray");
+            var firstCard = (RectTransform)Card(tray.transform, "first").transform;
+            var secondCard = (RectTransform)Card(tray.transform, "second").transform;
+            Vector2 firstPosition = new Vector2(50f, -75f);
+            Vector2 secondPosition = new Vector2(250f, -75f);
+            firstCard.anchoredPosition = firstPosition;
+            secondCard.anchoredPosition = secondPosition;
+            tray.AddComponent(RuntimeType("DraggableCardShuffler"));
+
+            try
+            {
+                tray.transform.SetParent(null, false);
+                yield return null;
+
+                Assert.That(firstCard.anchoredPosition, Is.EqualTo(secondPosition));
+                Assert.That(secondCard.anchoredPosition, Is.EqualTo(firstPosition));
+
+                tray.SetActive(false);
+                tray.SetActive(true);
+                Assert.That(firstCard.anchoredPosition, Is.EqualTo(secondPosition));
+
+                firstCard.SetParent(Root.transform, false);
+                Call(firstCard.GetComponent(RuntimeType("DraggableCard")), "ResetCard");
+                Assert.That(firstCard.parent, Is.SameAs(tray.transform));
+                Assert.That(firstCard.anchoredPosition, Is.EqualTo(secondPosition));
+            }
+            finally
+            {
+                tray.transform.SetParent(Root.transform, false);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ResetFlippedSymptomsCardRestoresFrontAndOriginalPosition()
         {
             Component origin = Slot("Activity1DropSlot", "synthetic", false);
@@ -203,7 +267,7 @@ namespace SGH.Tests
             Set(card, "frontSprite", front);
             Set(card, "backSprite", back);
             Set(card, "originalParent", origin.transform);
-            Set(card, "originalPosition", originalPosition);
+            Set(card, "originalAnchoredPosition", originalPosition);
             try
             {
                 card.transform.SetParent(destination.transform, false);
@@ -217,7 +281,7 @@ namespace SGH.Tests
                 Call(card, "ResetCard");
 
                 Assert.That(card.transform.parent, Is.SameAs(origin.transform));
-                Assert.That(card.transform.position, Is.EqualTo(originalPosition));
+                Assert.That(((RectTransform)card.transform).anchoredPosition3D, Is.EqualTo(originalPosition));
                 Assert.That(image.sprite, Is.SameAs(front));
                 Assert.That(image.color, Is.EqualTo(Color.white));
                 Assert.That(Get(card, "isFlipped"), Is.False);

@@ -10,6 +10,8 @@ public class JoinRoomManager : Network // Defines a room-list manager that also 
 { // Starts the JoinRoomManager class body.
     private const string RoomPasswordPropertyKey = "RoomPassword"; // Names the Photon custom room property used for passwords.
     private const string GameStartedPropertyKey = "GameStarted"; // Marks a room whose players have entered GameScene.
+    private Room roomWaitingForShuffleSeed;
+    private int pendingShuffleSeed;
     private bool refreshLobbyAfterLeave; // Tracks whether a lobby refresh is waiting for OnLeftLobby.
     private bool isAttemptingListedGameRejoin; // Tracks a rejoin selected from the visible room list.
 
@@ -320,18 +322,40 @@ public class JoinRoomManager : Network // Defines a room-list manager that also 
     //function to start game
     void StartGame() // Starts the game scene for every player in the room.
     { // Starts the StartGame method body.
-        if (!PhotonNetwork.IsMasterClient) return; // Stops non-master clients from starting the game.
+        Room room = PhotonNetwork.CurrentRoom;
+        if (room == null || !PhotonNetwork.IsMasterClient || HasGameStarted(room)
+            || roomWaitingForShuffleSeed == room) return;
 
-        PhotonNetwork.CurrentRoom.SetCustomProperties(new Hashtable { { GameStartedPropertyKey, true } }); // Identifies the room as an in-progress game in the lobby.
-        PhotonNetwork.CurrentRoom.IsVisible = true; // Keeps the room discoverable by its returning players.
-        PhotonNetwork.CurrentRoom.IsOpen = true; // Keeps the room open while the scene load begins.
+        // Wait for Photon to confirm the seed before LoadLevel pauses incoming messages.
+        pendingShuffleSeed = DraggableCardShuffler.CreateSeed();
+        roomWaitingForShuffleSeed = room;
+        if (!room.SetCustomProperties(new Hashtable { { DraggableCardShuffler.RoomSeedKey, pendingShuffleSeed } }))
+            roomWaitingForShuffleSeed = null;
+    } // Ends the StartGame method body.
+
+    public override void OnRoomPropertiesUpdate(Hashtable changedProperties)
+    {
+        Room room = PhotonNetwork.CurrentRoom;
+        if (room == null || roomWaitingForShuffleSeed != room
+            || !changedProperties.TryGetValue(DraggableCardShuffler.RoomSeedKey, out object value)
+            || !(value is int seed) || seed != pendingShuffleSeed) return;
+
+        if (!PhotonNetwork.IsMasterClient || HasGameStarted(room)
+            || !room.SetCustomProperties(new Hashtable { { GameStartedPropertyKey, true } }))
+        {
+            roomWaitingForShuffleSeed = null;
+            return;
+        }
+
+        room.IsVisible = true; // Keeps the room discoverable by its returning players.
+        room.IsOpen = true; // Keeps the room open while the scene load begins.
 
         // Tell everyone to show loading UI + start tracking progress
         photonView.RPC(nameof(RPC_BeginLoading), RpcTarget.All, "GameScene"); // Tells all clients to begin loading UI for the game scene.
 
         // Master triggers the actual networked scene load (everyone will follow)
         PhotonNetwork.LoadLevel("GameScene"); // Loads the game scene through Photon scene synchronization.
-    } // Ends the StartGame method body.
+    }
 
     [PunRPC] // Marks this method as callable through Photon RPC.
     private void RPC_BeginLoading(string sceneName) // Runs on each client when loading should begin.

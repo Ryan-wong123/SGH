@@ -68,6 +68,7 @@ Its OnJoinRandomFailed fallback creates an unnamed room with the same rejoin and
 | `CharacterIndex`, `PlayerTag` player properties | Local player | Spawn choice and tags. |
 | `RoomPassword` room property | Creator; exposed to lobby | Join UI compares locally. |
 | `SessionOrganizerActorNumber` | Creator | SMTP eligibility; independent of current master. |
+| `SGH_DraggableCardSeed` | Lobby master on Start Game, confirmed before loading GameScene | Each `DraggableCardShuffler` derives its tray order from the shared seed on first activation, including after a scene reload on rejoin. Layout groups display cards in shuffled sibling order, and returning cards are reinserted by their original shuffle rank. |
 | `PuzzleLocked`, `LockOwner` | Master; non-master asks by RPC | Entry and submit visibility; membership repair. |
 | `Round` room integer | Master | Clients reset their `PlayedRound` boolean when it changes. |
 | `PlayedRound` player boolean | Each client | Master checks all active players to advance turn round. It is not an integer round number. |
