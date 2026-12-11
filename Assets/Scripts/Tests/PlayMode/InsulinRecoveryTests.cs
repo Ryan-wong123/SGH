@@ -91,6 +91,115 @@ namespace SGH.Tests
         }
 
         [UnityTest]
+        public IEnumerator AnalyticsKeepsParticipantRowsAndRecordsElapsedTimeOnPuzzleReset()
+        {
+            yield return CreateOfflineRoom();
+            Component logger = Component("GameSessionCsvLogger");
+            object local = Get(network, "LocalPlayer");
+            int actor = LocalActor();
+            int peerActor = actor + 1;
+            object peer = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic analytics teammate", peerActor, false }, null);
+            ((IDictionary)Get(room, "Players")).Add(peerActor, peer);
+            object stage = Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 3);
+            Set(flow, "CurrentStage", stage);
+            Call(logger, "RecordPuzzleEntered", stage, actor, "Synthetic local analytics player");
+            var stats = (IDictionary)Get(logger, "statsByKey");
+            object Row(int number) => stats.Values.Cast<object>().Single(row => (int)Get(row, "ActorNumber") == number);
+            Assert.That(stats.Count, Is.EqualTo(2));
+            Assert.That(Get(Row(peerActor), "PlayerName"), Is.EqualTo("Synthetic analytics teammate"));
+
+            var attemptTimes = (IDictionary)Get(logger, "localAttemptStartTimes");
+            string attemptKey = actor + "|3";
+            double stamp = (double)Get(network, "Time");
+            attemptTimes[attemptKey] = stamp - 12d;
+            Call(logger, "RecordPuzzleReset", stage);
+            Assert.That(Get(Row(actor), "TimeTakenSeconds"), Is.GreaterThanOrEqualTo(12d));
+            Assert.That(Get(Row(peerActor), "TimeTakenSeconds"), Is.EqualTo(0d));
+            Assert.That(attemptTimes[attemptKey], Is.GreaterThanOrEqualTo(stamp));
+
+            Call(logger, "RecordLocalPlayerInput", "Picture", "selected");
+            Call(logger, "RecordLocalPlayerInput", "Picture", "deselected");
+            var inputs = (IDictionary)Get(Row(actor), "LatestInputsByControl");
+            Assert.That(inputs.Count, Is.EqualTo(1));
+            Assert.That(inputs["Picture"], Is.EqualTo("deselected"));
+        }
+
+        [UnityTest]
+        public IEnumerator KeypadDoorFindsItsHingeAndSynchronizesSmoothOpeningAndClosing()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            Transform hinge = Object("Hinge").transform;
+            Component door = Component("DoorInteractable");
+            Component view = door.gameObject.AddComponent(network.Assembly.GetType("Photon.Pun.PhotonView"));
+            Set(view, "ObservedComponents", new System.Collections.Generic.List<Component>());
+            Set(door, "isLocked", true);
+            Set(door, "openOnUnlock", true);
+            Set(door, "smooth", true);
+            Set(door, "smoothSpeed", 360f);
+            Vector3 position = door.transform.position;
+            Root.SetActive(true);
+            Assert.That(door.transform.parent, Is.SameAs(hinge));
+            Assert.That(door.transform.position, Is.EqualTo(position));
+            Assert.That(Call(network, "AllocateViewID", Get(door, "pv")), Is.True);
+
+            Call(door, "UnlockFromKeypad");
+            Quaternion open = (Quaternion)Get(door, "openRotLocal");
+            float deadline = Time.realtimeSinceStartup + 3f;
+            while (Quaternion.Angle(hinge.localRotation, open) > 0.1f && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(Quaternion.Angle(hinge.localRotation, open), Is.LessThanOrEqualTo(0.1f));
+            Assert.That(Get(door, "isLocked"), Is.False);
+            Assert.That(Call(door, "GetInteractionPrompt"), Is.EqualTo("Press E to close door"));
+
+            Call(door, "Interact");
+            Quaternion closed = (Quaternion)Get(door, "closedRotLocal");
+            deadline = Time.realtimeSinceStartup + 3f;
+            while (Quaternion.Angle(hinge.localRotation, closed) > 0.1f && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(Quaternion.Angle(hinge.localRotation, closed), Is.LessThanOrEqualTo(0.1f));
+            Assert.That(Get(door, "HasBeenOpened"), Is.True);
+            Assert.That(Call(door, "GetInteractionPrompt"), Is.EqualTo("Press E to open door"));
+        }
+
+        [UnityTest]
+        public IEnumerator ReplacementMasterReleasesAnAbandonedPuzzleAndClosesItsPanel()
+        {
+            yield return CreateOfflineRoom();
+            object local = Get(network, "LocalPlayer");
+            int abandonedActor = LocalActor() + 1;
+            object peer = Activator.CreateInstance(local.GetType(), Members, null,
+                new object[] { "Synthetic departed owner", abandonedActor, false }, null);
+            Set(peer, "<IsInactive>k__BackingField", true);
+            ((IDictionary)Get(room, "Players")).Add(abandonedActor, peer);
+            object stage = Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 4);
+            Set(flow, "CurrentStage", stage);
+            GameObject panel = Object("Abandoned puzzle panel");
+            ((IDictionary)Get(flow, "stagePanels"))[stage] = panel;
+            Properties()["LockOwner"] = abandonedActor;
+            Set(flow, "currentSubmitOwnerActorNumber", abandonedActor);
+            Call(flow, "MarkLocalPuzzleReentryAccess", stage, abandonedActor);
+            Component view = flow.gameObject.AddComponent(network.Assembly.GetType("Photon.Pun.PhotonView"));
+            Assert.That(Call(network, "AllocateViewID", view), Is.True);
+
+            try
+            {
+                Call(flow, "OnMasterClientSwitched", local);
+                Assert.That(Properties()["PuzzleLocked"], Is.False);
+                Assert.That(Properties()["LockOwner"], Is.EqualTo(-1));
+                Assert.That(Get(flow, "currentSubmitOwnerActorNumber"), Is.EqualTo(-1));
+                Assert.That(panel.activeSelf, Is.False);
+                Assert.That(Call(flow, "HasLocalPuzzleReentryAccess", stage, abandonedActor), Is.False);
+            }
+            finally
+            {
+                view.GetType().GetProperty("ViewID").SetValue(view, 0);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator NewAttemptAcquiresRoomLockAndSpendsOnlyOneTurn()
         {
             yield return CreateOfflineRoom();
@@ -763,6 +872,9 @@ namespace SGH.Tests
             flow.gameObject.SetActive(false);
             insulin.gameObject.SetActive(false);
             Component pickup = Component("PickupItem");
+            Component plainPickup = Component("PickupItem", "Supply without a clue");
+            Set(plainPickup, "itemName", "Synthetic spare supply");
+            Set(plainPickup, "sharedDisplayId", "  ");
             Component inventory = Component("InventorySystem");
             Component inventoryUI = Component("InventoryUIManager");
             Component popup = Component("CluePopupUI");
@@ -815,6 +927,16 @@ namespace SGH.Tests
                 Assert.That(message.text, Is.EqualTo("Picked up: Synthetic supply"));
                 Assert.That(cluePanel.activeInHierarchy, Is.True);
                 Assert.That(pickup == null, Is.True);
+
+                Call(clueUI, "Hide", true);
+                Assert.That(clueRoot.activeSelf, Is.False);
+                Component plainView = (Component)Get(plainPickup, "photonView");
+                Assert.That(Call(network, "AllocateViewID", plainView), Is.True);
+                Call(plainPickup, "Interact");
+                yield return null;
+                Assert.That(Call(inventory, "HasItem", "Synthetic spare supply"), Is.True);
+                Assert.That(clueRoot.activeSelf, Is.False);
+                Assert.That(plainPickup == null, Is.True);
             }
             finally
             {
@@ -1143,6 +1265,40 @@ namespace SGH.Tests
         }
 
         [UnityTest]
+        public IEnumerator LobbyPublishesOneShuffleSeedAndIgnoresUnrelatedAcknowledgements()
+        {
+            yield return CreateOfflineRoom();
+            Component join = Component("JoinRoomManager");
+            string seedKey = (string)Get(RuntimeType("DraggableCardShuffler"), "RoomSeedKey");
+            var properties = Properties();
+
+            Call(join, "StartGame");
+            int seed = (int)Get(join, "pendingShuffleSeed");
+            Assert.That(properties[seedKey], Is.EqualTo(seed));
+            Assert.That(Get(join, "roomWaitingForShuffleSeed"), Is.SameAs(room));
+            Assert.That(properties.Contains("GameStarted"), Is.False);
+
+            Call(join, "StartGame");
+            Assert.That(properties[seedKey], Is.EqualTo(seed));
+            var changed = (IDictionary)Activator.CreateInstance(properties.GetType());
+            changed["UnrelatedProperty"] = seed;
+            Call(join, "OnRoomPropertiesUpdate", changed);
+            changed[seedKey] = seed ^ 1;
+            Call(join, "OnRoomPropertiesUpdate", changed);
+            Assert.That(Get(join, "roomWaitingForShuffleSeed"), Is.SameAs(room));
+            Assert.That(properties.Contains("GameStarted"), Is.False);
+
+            // Simulate the game already having started before the seed callback arrived.
+            properties["GameStarted"] = true;
+            changed[seedKey] = seed;
+            Call(join, "OnRoomPropertiesUpdate", changed);
+            Assert.That(Get(join, "roomWaitingForShuffleSeed"), Is.Null);
+            Assert.That(properties["GameStarted"], Is.True);
+            Call(join, "StartGame");
+            Assert.That(properties[seedKey], Is.EqualTo(seed));
+        }
+
+        [UnityTest]
         public IEnumerator MissingExitDestinationLeavesGameplayRoomIntact()
         {
             yield return CreateOfflineRoom();
@@ -1163,6 +1319,17 @@ namespace SGH.Tests
         {
             yield return CreateOfflineRoom();
             Component manager = Component("GameManager");
+            Type lobbyNetwork = RuntimeType("Network");
+            string cacheKey = (string)Get(lobbyNetwork, "RejoinRoomPrefKey");
+            bool hadCache = PlayerPrefs.HasKey(cacheKey);
+            string previousCache = PlayerPrefs.GetString(cacheKey);
+            string userKey = (string)Get(lobbyNetwork, "PhotonUserIdPrefKey");
+            bool hadUserId = PlayerPrefs.HasKey(userKey);
+            string previousUserId = PlayerPrefs.GetString(userKey);
+            var authProperty = network.GetProperty("AuthValues");
+            object previousAuth = authProperty.GetValue(null);
+            var syncProperty = network.GetProperty("AutomaticallySyncScene");
+            object previousSync = syncProperty.GetValue(null);
             Component avatar = Component("PlayerController", "Existing avatar");
             Type viewType = AppDomain.CurrentDomain.GetAssemblies()
                 .Select(assembly => assembly.GetType("Photon.Pun.PhotonView"))
@@ -1176,14 +1343,54 @@ namespace SGH.Tests
                 Set(view, "<IsMine>k__BackingField", true);
                 Assert.That(Call(manager, "HasLocalPlayerModel"), Is.True);
 
+                PlayerPrefs.SetString(userKey, "synthetic-gameplay-user");
+                authProperty.SetValue(null, null);
+                syncProperty.SetValue(null, false);
+                Call(manager, "Start");
+                Assert.That(Get(authProperty.GetValue(null), "UserId"), Is.EqualTo("synthetic-gameplay-user"));
+                Assert.That(syncProperty.GetValue(null), Is.True);
+                Assert.That(Call(lobbyNetwork, "GetCachedRoomName"), Is.EqualTo(Get(room, "Name")));
+                Assert.That(Get(manager, "hasSpawned"), Is.True);
+                Assert.That(Get(manager, "spawnRoutine"), Is.Null);
+
                 var pending = (IEnumerator)Call(manager, "SpawnWhenSceneReady");
                 Assert.That(pending.MoveNext(), Is.True);
                 Assert.That(pending.MoveNext(), Is.False);
                 Assert.That(Get(manager, "hasSpawned"), Is.True);
+
+                Set(manager, "isAttemptingGameplayRejoin", true);
+                Set(manager, "isReconnectingToGameplayRoom", true);
+                Call(manager, "OnJoinedRoom");
+                Assert.That(Get(manager, "isAttemptingGameplayRejoin"), Is.False);
+                Assert.That(Get(manager, "isReconnectingToGameplayRoom"), Is.False);
+                Assert.That(Get(manager, "hasSpawned"), Is.True);
+                Assert.That(Get(manager, "spawnRoutine"), Is.Null);
+                Assert.That(Call(lobbyNetwork, "GetCachedRoomName"), Is.EqualTo(Get(room, "Name")));
+
+                Type causeType = manager.GetType().GetMethod("OnDisconnected").GetParameters()[0].ParameterType;
+                Call(manager, "OnDisconnected", Enum.Parse(causeType, "DisconnectByClientLogic"));
+                Assert.That(Get(manager, "hasSpawned"), Is.False);
+                Assert.That(Get(manager, "spawnRoutine"), Is.Null);
+                Assert.That(Get(manager, "isReconnectingToGameplayRoom"), Is.False);
+                Set(manager, "isReconnectingToGameplayRoom", true);
+                Call(manager, "OnConnectedToMaster");
+                Assert.That(Get(manager, "isReconnectingToGameplayRoom"), Is.False);
+                Assert.That(Get(network, "CurrentRoom"), Is.SameAs(room));
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(avatar.gameObject);
+                if (hadCache)
+                    PlayerPrefs.SetString(cacheKey, previousCache);
+                else
+                    PlayerPrefs.DeleteKey(cacheKey);
+                if (hadUserId)
+                    PlayerPrefs.SetString(userKey, previousUserId);
+                else
+                    PlayerPrefs.DeleteKey(userKey);
+                authProperty.SetValue(null, previousAuth);
+                syncProperty.SetValue(null, previousSync);
+                PlayerPrefs.Save();
             }
         }
 
@@ -1276,6 +1483,47 @@ namespace SGH.Tests
         }
 
         [UnityTest]
+        public IEnumerator DropdownReopensWithRoomSelectionAndFeedbackAndPublishesReset()
+        {
+            yield return CreateOfflineRoom();
+            flow.gameObject.SetActive(false);
+            insulin.gameObject.SetActive(false);
+            TMP_Dropdown dropdown = Dropdown();
+            Component sync = dropdown.gameObject.AddComponent(RuntimeType("PhotonSyncedTMPDropdown"));
+            Type photonView = network.Assembly.GetType("Photon.Pun.PhotonView");
+            Assert.That(Call(network, "AllocateViewID", dropdown.GetComponent(photonView)), Is.True);
+            Root.SetActive(true);
+            yield return null;
+
+            string valueKey = (string)Call(sync, "BuildValueKey");
+            string colorKey = (string)Call(sync, "BuildColorKey");
+            var properties = Properties();
+            Call(sync, "SetValueAndSync", 99);
+            Call(sync, "SetBackgroundColorAndSync", Color.red);
+            Assert.That(dropdown.value, Is.EqualTo(dropdown.options.Count - 1));
+            Assert.That(properties[valueKey], Is.EqualTo(dropdown.value));
+            Assert.That(properties[colorKey], Is.EqualTo(new[] { 1f, 0f, 0f, 1f }));
+
+            dropdown.gameObject.SetActive(false);
+            dropdown.SetValueWithoutNotify(0);
+            dropdown.targetGraphic.color = Color.white;
+            properties[colorKey] = Color.green;
+            dropdown.gameObject.SetActive(true);
+            Assert.That(dropdown.value, Is.EqualTo(dropdown.options.Count - 1));
+            Assert.That(dropdown.targetGraphic.color, Is.EqualTo(Color.green));
+            Call(sync, "RPC_SetBackgroundColor", 0f, 0f, 1f, 1f);
+            Assert.That(dropdown.targetGraphic.color, Is.EqualTo(Color.blue));
+            Assert.That(properties[colorKey], Is.EqualTo(Color.green));
+
+            var reset = (IDictionary)Activator.CreateInstance(properties.GetType());
+            Call(sync, "AddResetProperties", reset);
+            Publish(reset);
+            Call(sync, "ApplyPersistedRoomState");
+            Assert.That(dropdown.value, Is.Zero);
+            Assert.That(dropdown.targetGraphic.color, Is.EqualTo(Color.white));
+        }
+
+        [UnityTest]
         public IEnumerator UnregisteredGeneratedInputDoesNotShareViewZeroRoomKeysOrSendRpc()
         {
             yield return CreateOfflineRoom();
@@ -1290,20 +1538,45 @@ namespace SGH.Tests
             Assert.That(field.text, Is.EqualTo("synthetic"));
         }
 
+        private static readonly bool[] CellRegistrationStates = { false, true };
+
         [UnityTest]
-        public IEnumerator RuntimeWordSearchCellWithNoViewIdAppliesVisualsWithoutInvalidRpc()
+        public IEnumerator WordSearchCellAppliesFeedbackWithOrWithoutARegisteredView(
+            [ValueSource(nameof(CellRegistrationStates))] bool registered)
         {
             yield return CreateOfflineRoom();
             var cell = Component("LetterCell");
-            Set(cell, "backgroundImage", Object("Background").AddComponent<UnityEngine.UI.Image>());
-            Set(cell, "letterText", Object("Letter").AddComponent<TMPro.TextMeshProUGUI>());
+            var background = Object("Background").AddComponent<Image>();
+            var letter = Object("Letter").AddComponent<TextMeshProUGUI>();
+            Set(cell, "backgroundImage", background);
+            Set(cell, "letterText", letter);
+            var view = cell.GetComponent(network.Assembly.GetType("Photon.Pun.PhotonView"));
+            if (registered)
+                Assert.That(Call(network, "AllocateViewID", view), Is.True);
             Call(cell, "Awake");
-            Call(cell, "SetTextColor", Color.blue);
-            Call(cell, "SetSelectedVisual", true);
-            Call(cell, "SetResultCorrect"); Call(cell, "SetResultWrong");
-            Call(cell, "ClearResult"); Call(cell, "DisableCellUI");
-            Assert.That(((TMPro.TMP_Text)Get(cell, "letterText")).color, Is.EqualTo(Color.blue));
-            Assert.That(((UnityEngine.UI.Image)Get(cell, "backgroundImage")).enabled, Is.False);
+            Assert.That(Get(cell, "pv"), Is.SameAs(view));
+            try
+            {
+                Call(cell, "SetTextColor", Color.blue);
+                Assert.That(letter.color, Is.EqualTo(Color.blue));
+                Call(cell, "SetSelectedVisual", true);
+                Color selectedColor = background.color;
+                Assert.That(selectedColor, Is.Not.EqualTo(Color.white));
+                Call(cell, "SetResultCorrect");
+                Assert.That(background.color, Is.EqualTo(Color.green));
+                Call(cell, "SetResultWrong");
+                Assert.That(background.color, Is.EqualTo(Color.red));
+                Call(cell, "ClearResult");
+                Assert.That(background.color, Is.EqualTo(selectedColor));
+                Call(cell, "DisableCellUI");
+                Assert.That(background.enabled, Is.False);
+                Assert.That(background.raycastTarget, Is.False);
+            }
+            finally
+            {
+                if (registered)
+                    view.GetType().GetProperty("ViewID").SetValue(view, 0);
+            }
         }
 
         [UnityTest]
@@ -1338,15 +1611,18 @@ namespace SGH.Tests
         }
 
         [UnityTest]
-        public IEnumerator PendingSnapshotCompletesAfterLocalRecoveryAndPartTwoReapplies()
+        public IEnumerator ReplacementMasterCompletesExpiredInsulinSnapshotAndRestoresPartTwo()
         {
             yield return CreateOfflineRoom();
             while ((double)Get(network, "Time") <= 0.01d) yield return null;
             double now = (double)Get(network, "Time");
             Publish(Snapshot(4, 1, now / 2d));
             Call(flow, "ClearInsulinLocalState"); // Simulate loss of local cached transition state.
-            Call(flow, "ProcessPendingInsulinAdvance");
-            Call(flow, "RefreshInsulinRoomState");
+            Call(flow, "OnMasterClientSwitched", Get(network, "LocalPlayer"));
+            Assert.That(Properties()["SGH_Insulin_Revision"], Is.EqualTo(4));
+            Assert.That(Properties()["SGH_Insulin_Part"], Is.EqualTo(2));
+            Assert.That(Properties()["SGH_Insulin_AdvanceAt"], Is.EqualTo(0d));
+            Assert.That(Properties()["LockOwner"], Is.EqualTo(LocalActor()));
             Assert.That(Get(insulin, "CurrentPart"), Is.EqualTo(2));
             Call(insulin, "ApplyRoomPart", 1, false); // Simulate freshly restored UI.
             Call(flow, "ClearInsulinLocalState");
@@ -1405,12 +1681,31 @@ namespace SGH.Tests
             yield return CreateOfflineRoom();
             ReleaseLock();
             int actor = LocalActor();
-            Call(flow, "ScheduleInsulinAdvance", 1, 0, actor);
             IDictionary properties = Properties();
+            Type messageType = network.Assembly.GetType("Photon.Pun.PhotonMessageInfo", true);
+            LogAssert.Expect(LogType.Warning, "[Insulin] master request rejected: the RPC carried no sender");
+            Call(flow, "RPC_RequestInsulinAdvance", 1, 0, Activator.CreateInstance(messageType));
+            Assert.That(properties["PuzzleLocked"], Is.False);
+            Assert.That(properties["SGH_Insulin_AdvanceAt"], Is.EqualTo(0d));
+
+            object message = Activator.CreateInstance(messageType, Get(network, "LocalPlayer"), 0, null);
+            Call(flow, "RPC_RequestInsulinAdvance", 1, 0, message);
             Assert.That((double)properties["SGH_Insulin_AdvanceAt"], Is.GreaterThan((double)Get(network, "Time")));
             Assert.That(properties["PuzzleLocked"], Is.EqualTo(true));
             Assert.That(properties["LockOwner"], Is.EqualTo(actor));
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator InsulinRequestRetryStopsWhenThisClientBecomesMaster()
+        {
+            yield return CreateOfflineRoom();
+            var retry = (IEnumerator)Call(flow, "ResendInsulinAdvanceUntilAcknowledged", 1, 0);
+            Assert.That(retry.MoveNext(), Is.True);
+            Assert.That(retry.Current, Is.TypeOf<WaitForSecondsRealtime>());
+            Assert.That(Get(network, "IsMasterClient"), Is.True);
+            Assert.That(retry.MoveNext(), Is.False);
+            Assert.That(Properties()["SGH_Insulin_AdvanceAt"], Is.EqualTo(0d));
         }
 
         [UnityTest]

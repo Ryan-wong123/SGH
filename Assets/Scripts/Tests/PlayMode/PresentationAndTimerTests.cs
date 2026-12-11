@@ -6,6 +6,7 @@ using NUnit.Framework;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
@@ -31,6 +32,161 @@ namespace SGH.Tests
             Time.timeScale = savedTimeScale;
             Cursor.lockState = savedCursorLock;
             Cursor.visible = savedCursorVisible;
+        }
+
+        [UnityTest]
+        public IEnumerator LoadingPanelShowsATipThenHidesAfterSceneLoad()
+        {
+            Component loading = Component("LoadingScreenManager");
+            GameObject panel = Object("Loading panel");
+            var progress = Object("Loading progress").AddComponent<Image>();
+            progress.type = Image.Type.Filled;
+            var tip = Object("Loading tip").AddComponent<TextMeshProUGUI>();
+            Set(loading, "loadingPanel", panel);
+            Set(loading, "progressBarFill", progress);
+            Set(loading, "tipText", tip);
+            Set(loading, "loadingTips", new[] { "Synthetic loading tip" });
+            Set(loading, "fadeDuration", 0.02f);
+            var handler = (UnityEngine.Events.UnityAction<Scene, LoadSceneMode>)Delegate.CreateDelegate(
+                typeof(UnityEngine.Events.UnityAction<Scene, LoadSceneMode>), loading,
+                loading.GetType().GetMethod("OnSceneLoaded", Members));
+
+            try
+            {
+                Root.SetActive(true);
+                yield return null;
+                Assert.That(panel.activeSelf, Is.False);
+                Call(loading, "StartFadeAndLoad", "GameScene");
+                Assert.That(panel.activeSelf, Is.True);
+                Assert.That(tip.text, Is.EqualTo("Synthetic loading tip"));
+                yield return new WaitForSecondsRealtime(0.1f);
+                handler(SceneManager.GetActiveScene(), LoadSceneMode.Single);
+                Assert.That(panel.activeSelf, Is.True);
+                yield return new WaitForSecondsRealtime(0.1f);
+                Assert.That(panel.activeSelf, Is.False);
+            }
+            finally
+            {
+                SceneManager.sceneLoaded -= handler;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TimerWarningUsesConfiguredTextAndColorThenHides()
+        {
+            Component timer = Component("GameTimerManager");
+            GameObject panel = Object("Timer warning");
+            var image = panel.AddComponent<Image>();
+            var label = Object("Warning label").AddComponent<TextMeshProUGUI>();
+            label.transform.SetParent(panel.transform, false);
+            Set(timer, "timeWarningPanel", panel);
+            Set(timer, "warningText", label);
+            Root.SetActive(true);
+            Assert.That(panel.activeSelf, Is.False);
+
+            Call(timer, "ShowTimeWarning", "Synthetic warning", 0.25f, 0.5f, 0.75f, 1f, 0.1f);
+            Assert.That(panel.activeSelf, Is.True);
+            Assert.That(label.text, Is.EqualTo("Synthetic warning"));
+            Assert.That(image.color, Is.EqualTo(new Color(0.25f, 0.5f, 0.75f, 1f)));
+            float deadline = Time.realtimeSinceStartup + 4f;
+            while (panel.activeSelf && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(panel.activeSelf, Is.False);
+
+            panel.SetActive(true);
+            Call(timer, "HideTimeWarning");
+            Assert.That(panel.activeSelf, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator StorylineQueuesExitBeforeEntryAndUsesTheNewStageAudio()
+        {
+            Component director = Component("StorylineDirector");
+            ((Behaviour)director).enabled = false;
+            Component popup = Component("CluePopupUI");
+            var panel = Object("Stage popup panel").AddComponent<CanvasGroup>();
+            var label = Object("Stage popup text").AddComponent<TextMeshProUGUI>();
+            label.transform.SetParent(panel.transform, false);
+            Set(popup, "panel", panel);
+            Set(popup, "message", label);
+            Set(director, "cluePopupUI", popup);
+            Set(director, "playEnterAudioOnInitialApply", false);
+            Set(director, "showPopupMessagesOnInitialApply", false);
+            Type stageType = RuntimeType("PuzzleStateManager+PuzzleStage");
+            object first = Enum.ToObject(stageType, 1);
+            object next = Enum.ToObject(stageType, 2);
+            object firstDirective = Nested("StorylineDirector", "StageDirective");
+            object nextDirective = Nested("StorylineDirector", "StageDirective");
+            Set(firstDirective, "stage", first);
+            Set(nextDirective, "stage", next);
+            Set(Get(firstDirective, "popupOnEnter"), "message", "Initial notice");
+            Set(Get(firstDirective, "popupOnExit"), "message", "Leaving first stage");
+            Set(Get(nextDirective, "popupOnEnter"), "message", "Entering second stage");
+            var directives = (IList)Get(director, "directives");
+            directives.Add(firstDirective);
+            directives.Add(nextDirective);
+            AudioSource source = Object("Stage audio").AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            AudioClip clip = AudioClip.Create("Synthetic stage audio", 4410, 1, 44100, false);
+            Set(firstDirective, "enterAudioSource", source);
+            Set(firstDirective, "enterAudioClip", clip);
+            Set(firstDirective, "usePlayOneShot", false);
+            Set(nextDirective, "enterAudioSource", source);
+            Set(nextDirective, "enterAudioClip", clip);
+            Set(nextDirective, "enterAudioVolume", 0.25f);
+            Set(nextDirective, "usePlayOneShot", false);
+            Type popupType = popup.GetType();
+            object previous = Get(popupType, "Instance");
+            Set(popupType, "Instance", null);
+
+            try
+            {
+                Root.SetActive(true);
+                Call(director, "ApplyForEveryone", null, first);
+                Assert.That(panel.gameObject.activeSelf, Is.False);
+                Assert.That(source.clip, Is.Null);
+
+                Call(director, "ApplyForEveryone", first, next);
+                Assert.That(label.text, Is.EqualTo("Leaving first stage"));
+                Assert.That((IEnumerable)Get(popup, "queue"), Is.EqualTo(new[] { "Entering second stage" }));
+                Assert.That(source.clip, Is.SameAs(clip));
+                Assert.That(source.volume, Is.EqualTo(0.25f));
+            }
+            finally
+            {
+                Root.SetActive(false);
+                Set(popupType, "Instance", previous);
+                UnityEngine.Object.Destroy(clip);
+            }
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator SceneStartupReusesTheSessionLoggerAndRejectsDuplicates()
+        {
+            Type type = RuntimeType("GameSessionCsvLogger");
+            var logger = (Component)Get(type, "Instance");
+            Assert.That(logger != null, Is.True);
+            GameObject duplicate = Object("Duplicate session logger");
+            duplicate.AddComponent(type);
+
+            try
+            {
+                Set(type, "<Instance>k__BackingField", null);
+                Call(type, "EnsureLoggerExists");
+                Assert.That(Get(type, "Instance"), Is.SameAs(logger));
+
+                duplicate.transform.SetParent(null, false);
+                yield return null;
+                Assert.That(duplicate == null, Is.True);
+                Assert.That(Get(type, "Instance"), Is.SameAs(logger));
+            }
+            finally
+            {
+                Set(type, "<Instance>k__BackingField", logger);
+                if (duplicate != null)
+                    duplicate.transform.SetParent(Root.transform, false);
+            }
         }
 
         [UnityTest]
@@ -462,6 +618,37 @@ namespace SGH.Tests
                 touch.position = RectTransformUtility.WorldToScreenPoint(null, joystick.TransformPoint(joystick.rect.center));
                 Assert.That(Call(controls, "StartsOverUi", touch), Is.False);
 
+                void Frame(params Touch[] touches) =>
+                    Call(controls, "ReadTouchFrame", true, touches.Length, (Func<int, Touch>)(index => touches[index]));
+
+                var move = new Touch { fingerId = 1, phase = TouchPhase.Began, position = touch.position };
+                var look = new Touch
+                {
+                    fingerId = 2, phase = TouchPhase.Began,
+                    position = new Vector2(Screen.width * 0.75f, Screen.height * 0.75f)
+                };
+                Frame(move, look);
+                move.phase = TouchPhase.Moved;
+                move.position += Vector2.right * (200f * canvas.scaleFactor);
+                look.phase = TouchPhase.Moved;
+                look.deltaPosition = new Vector2(12f, -8f);
+                Frame(move, look);
+                Assert.That(((Vector2)Get(controls, "Movement")).x, Is.EqualTo(1f).Within(0.001f));
+                Assert.That(Get(controls, "LookDelta"), Is.EqualTo(look.deltaPosition / Mathf.Min(Screen.width, Screen.height)));
+
+                move.phase = TouchPhase.Ended;
+                look.phase = TouchPhase.Canceled;
+                Frame(move, look);
+                Assert.That(Get(controls, "Movement"), Is.EqualTo(Vector2.zero));
+                Assert.That(Get(controls, "LookDelta"), Is.EqualTo(Vector2.zero));
+
+                look.phase = TouchPhase.Began;
+                look.position = RectTransformUtility.WorldToScreenPoint(null, buttonRect.TransformPoint(buttonRect.rect.center));
+                Frame(look);
+                look.phase = TouchPhase.Moved;
+                Frame(look);
+                Assert.That(Get(controls, "LookDelta"), Is.EqualTo(Vector2.zero));
+
                 interact.onClick.Invoke();
                 Assert.That(Call(controls, "ConsumeInteraction"), Is.True);
                 Assert.That(Call(controls, "ConsumeInteraction"), Is.False);
@@ -698,6 +885,8 @@ namespace SGH.Tests
         {
             Component inventory = Component("InventorySystem");
             Component view = Component("InventoryUIManager");
+            Component duplicateView = Component("InventoryUIManager", "Duplicate inventory view");
+            duplicateView.gameObject.SetActive(false);
             Component pickup = Component("PickupItem");
             GameObject content = Object("Inventory content");
             GameObject row = Object("Inventory row template");
@@ -718,6 +907,7 @@ namespace SGH.Tests
                 Assert.That(queuedPickup.MoveNext(), Is.True, "Pickup waits until the inventory is ready.");
                 content.SetActive(false);
                 Root.SetActive(true);
+                duplicateView.gameObject.SetActive(true);
                 Assert.That(queuedPickup.MoveNext(), Is.False);
                 Call(pickup, "SyncItemPickup", "Synthetic card", false);
                 Call(pickup, "SyncItemPickup", "Synthetic key", false);
@@ -737,6 +927,8 @@ namespace SGH.Tests
                 content.SetActive(false);
                 Call(view, "ToggleInventory");
                 yield return null;
+                Assert.That(duplicateView == null, Is.True);
+                Assert.That(Get(viewType, "Instance"), Is.SameAs(view));
                 Assert.That(content.transform.childCount, Is.Zero);
             }
             finally
@@ -948,6 +1140,8 @@ namespace SGH.Tests
                 Assert.That(label.text, Is.EqualTo("Closing..."));
 
                 Component comic = Component("SlideshowUI");
+                GameObject comicRoot = Object("Shared comic root");
+                comic.transform.SetParent(comicRoot.transform, false);
                 Set(comic, "closeButton", close);
                 Set(comic, "closeButtonLabel", label);
                 Type slideType = comic.GetType().GetField("slides", Members).FieldType.GetElementType();
@@ -955,6 +1149,7 @@ namespace SGH.Tests
                 Set(comic, "currentIndex", 1);
                 Set(comic, "comicClosePropertyKey", "ComicClose_SyntheticFixture");
                 Set(comic, "comicCloseRoundPropertyKey", "ComicClose_SyntheticFixture_Round");
+                Set(comic, "comicClosedPropertyKey", "ComicClose_SyntheticFixture_Closed");
                 properties["ComicClose_SyntheticFixture_Round"] = 2;
                 var peerProperties = (IDictionary)Get(remote, "CustomProperties");
                 var localProperties = (IDictionary)Get(local, "CustomProperties");
@@ -972,6 +1167,31 @@ namespace SGH.Tests
                     Call(comic, "RefreshCloseGateUI");
                     Assert.That(close.interactable, Is.False);
                     Assert.That(label.text, Is.EqualTo("Closing..."));
+
+                    properties.Remove("ComicClose_SyntheticFixture_Round");
+                    localProperties.Remove("ComicClose_SyntheticFixture");
+                    Call(comic, "HandleCloseButtonClicked");
+                    Assert.That(label.text, Is.EqualTo("Waiting for remaining players to close"));
+                    Assert.That(close.interactable, Is.False);
+                    Assert.That(localProperties.Contains("ComicClose_SyntheticFixture"), Is.False);
+
+                    Call(comic, "BeginCloseGateRoundIfNeeded");
+                    var changed = (IDictionary)Activator.CreateInstance(properties.GetType());
+                    changed["ComicClose_SyntheticFixture_Round"] = properties["ComicClose_SyntheticFixture_Round"];
+                    Call(comic, "OnRoomPropertiesUpdate", changed);
+                    Assert.That(localProperties["ComicClose_SyntheticFixture"],
+                        Is.EqualTo(properties["ComicClose_SyntheticFixture_Round"]));
+                    Assert.That(label.text, Is.EqualTo("Waiting for (1 players to close)"));
+                    Assert.That(properties["ComicClose_SyntheticFixture_Closed"], Is.False);
+
+                    Set(remote, "<IsInactive>k__BackingField", true);
+                    Call(comic, "OnPlayerLeftRoom", remote);
+                    Assert.That(properties["ComicClose_SyntheticFixture_Closed"], Is.True);
+                    changed.Clear();
+                    changed["ComicClose_SyntheticFixture_Closed"] = true;
+                    Call(comic, "OnRoomPropertiesUpdate", changed);
+                    Assert.That(comic.gameObject.activeSelf, Is.False);
+                    Assert.That(comicRoot.activeSelf, Is.False);
                 }
                 finally
                 {

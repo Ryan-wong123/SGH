@@ -29,6 +29,8 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
     [SerializeField] private GameObject puzzle4Object; // Exposes this private field in the Unity inspector.
     [SerializeField] private GameObject puzzle5Object; // Exposes this private field in the Unity inspector.
 
+    [SerializeField] private TriggerComic[] storyComicTriggers = Array.Empty<TriggerComic>();
+
     [SerializeField] private float delayTransition; // Exposes this private field in the Unity inspector.
 
     public static PuzzleStateManager Instance; // Stores the shared PuzzleStateManager singleton instance.
@@ -198,6 +200,29 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
         }
         RefreshInsulinRoomState(false);
     } // Ends this block.
+
+    internal void RequestStoryComic(PuzzleStage stage)
+    {
+        photonView.RPC(nameof(RPC_RequestStoryComic), RpcTarget.MasterClient, (int)stage);
+    }
+
+    [PunRPC]
+    private void RPC_RequestStoryComic(int stage, PhotonMessageInfo info)
+    {
+        Room room = PhotonNetwork.CurrentRoom;
+        if (!PhotonNetwork.IsMasterClient || room == null || info.Sender == null ||
+            info.Sender.IsInactive || (int)CurrentStage < stage)
+            return;
+
+        foreach (TriggerComic trigger in storyComicTriggers)
+        {
+            if (trigger != null && (int)trigger.MinimumStage == stage)
+            {
+                trigger.RequestRoomPresentation(room);
+                return;
+            }
+        }
+    }
 
     private void InitStagePanels() // Builds the stage-to-panel lookup table.
     { // Starts this block.

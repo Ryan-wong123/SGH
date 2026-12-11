@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -150,8 +151,63 @@ namespace SGH.Tests
             Assert.That(card.GetComponent<Image>().color, Is.EqualTo(Color.white));
         }
 
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        public void OccupiedGenericSlotReturnsCardToAnAvailableTray(bool firstPageVisible, bool trayHasSpace)
+        {
+            Transform firstPage = Object("First page").transform;
+            Transform secondPage = Object("Second page").transform;
+            Transform home = Object("Home tray").transform;
+            Transform space = Object("Tray position").transform;
+            space.SetParent(home, false);
+            if (!trayHasSpace)
+                Card(space, "Stored card");
+            Component card = Card(home, "Returning card");
+            Component target = Slot("DropSlot", "Occupied", true);
+            Set(card, "panel1GridLayout", firstPage);
+            Set(card, "panel2GridLayout", secondPage);
+            Set(card, "trueHome", home);
+            firstPage.gameObject.SetActive(firstPageVisible);
+            var occupyingCard = target.transform.GetChild(0);
+            card.transform.SetParent(Root.transform, false);
+
+            Call(target, "CompleteDeferredDrop", card);
+
+            Assert.That(card.transform.parent, Is.SameAs(firstPageVisible ? home : trayHasSpace ? space : secondPage));
+            Assert.That(((RectTransform)card.transform).anchoredPosition, Is.EqualTo(new Vector2(100f, -100f)));
+            Assert.That(target.transform.childCount, Is.EqualTo(1));
+            Assert.That(target.transform.GetChild(0), Is.SameAs(occupyingCard));
+        }
+
+        [TestCase("Activity2", true)]
+        [TestCase("Activity6", true)]
+        [TestCase("Default", false)]
+        public void CardWithoutRecordedOriginReturnsToItsConfiguredTray(string behavior, bool useFirstPage)
+        {
+            Transform home = Object("Home tray").transform;
+            Transform firstPage = Object("First page").transform;
+            Component card = Card(home, "Unplaced card");
+            Set(card, "panel1GridLayout", firstPage);
+            Set(card, "cardBehavior", Enum.Parse(Get(card, "cardBehavior").GetType(), behavior));
+            card.transform.SetParent(Root.transform, false);
+
+            Call(card, "RevertToDragOrigin");
+
+            Assert.That(card.transform.parent, Is.SameAs(useFirstPage ? firstPage : home));
+            Assert.That(((RectTransform)card.transform).anchoredPosition, Is.EqualTo(new Vector2(100f, -100f)));
+        }
+
+        public enum OwnershipOutcome { Denied, Granted, GrantedWithOccupiedSlot }
+
+        private static readonly OwnershipOutcome[] OwnershipOutcomes =
+        {
+            OwnershipOutcome.Denied, OwnershipOutcome.Granted, OwnershipOutcome.GrantedWithOccupiedSlot
+        };
+
         [UnityTest]
-        public IEnumerator DeniedPhotonOwnershipRestoresLocalPreviewWithoutOccupyingSlot()
+        public IEnumerator OwnershipResultResolvesTheDeferredDrop(
+            [ValueSource(nameof(OwnershipOutcomes))] OwnershipOutcome outcome)
         {
             Canvas canvas = Object("Card drag canvas").AddComponent<Canvas>();
             Component origin = Slot("Activity2DropSlot", "synthetic", false);
@@ -177,13 +233,26 @@ namespace SGH.Tests
             yield return null;
             Assert.That(rect.parent, Is.SameAs(canvas.transform));
 
-            Call(card, "OnOwnershipTransferFailed", view, null);
+            Component occupyingCard = outcome == OwnershipOutcome.GrantedWithOccupiedSlot
+                ? Card(target, "another player's card") : null;
+            if (outcome != OwnershipOutcome.Denied)
+            {
+                Set(view, "<IsMine>k__BackingField", true);
+                Call(card, "OnOwnershipTransfered", view, null);
+            }
+            else
+            {
+                Call(card, "OnOwnershipTransferFailed", view, null);
+            }
             yield return null;
             yield return null;
 
-            Assert.That(rect.parent, Is.SameAs(origin.transform));
-            Assert.That(rect.anchoredPosition, Is.EqualTo(position));
-            Assert.That(target.transform.childCount, Is.Zero);
+            bool accepted = outcome == OwnershipOutcome.Granted;
+            Assert.That(rect.parent, Is.SameAs(accepted ? target.transform : origin.transform));
+            Assert.That(rect.anchoredPosition, Is.EqualTo(accepted ? Vector2.zero : position));
+            Assert.That(target.transform.childCount, Is.EqualTo(outcome == OwnershipOutcome.Denied ? 0 : 1));
+            if (occupyingCard != null)
+                Assert.That(target.transform.GetChild(0), Is.SameAs(occupyingCard.transform));
             Assert.That(Get(card, "pendingDropSlot"), Is.Null);
             Assert.That(card.GetComponent<CanvasGroup>().blocksRaycasts, Is.True);
         }
@@ -210,10 +279,87 @@ namespace SGH.Tests
                 Call(secondCard.GetComponent(RuntimeType("DraggableCard")), "ResetCard");
                 LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)tray.transform);
                 Assert.That(secondCard.anchoredPosition.x, Is.LessThan(firstCard.anchoredPosition.x));
+
+                firstCard.SetParent(Root.transform, false);
+                Call(firstCard.GetComponent(RuntimeType("DraggableCard")), "ResetCard");
+                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)tray.transform);
+                Assert.That(firstCard.GetSiblingIndex(), Is.EqualTo(1));
+                Assert.That(secondCard.anchoredPosition.x, Is.LessThan(firstCard.anchoredPosition.x));
             }
             finally
             {
                 tray.transform.SetParent(Root.transform, false);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TrayWithOneCardKeepsItsAuthoredPositionAndIgnoresDecoration()
+        {
+            GameObject tray = Object("Single card tray");
+            var card = (RectTransform)Card(tray.transform, "only card").transform;
+            var decoration = (RectTransform)Object("Tray decoration").transform;
+            decoration.SetParent(tray.transform, false);
+            var cardPosition = new Vector2(40f, -60f);
+            var decorationPosition = new Vector2(200f, -60f);
+            card.anchoredPosition = cardPosition;
+            decoration.anchoredPosition = decorationPosition;
+            tray.AddComponent(RuntimeType("DraggableCardShuffler"));
+
+            try
+            {
+                tray.transform.SetParent(null, false);
+                yield return null;
+                Assert.That(card.anchoredPosition, Is.EqualTo(cardPosition));
+                Assert.That(decoration.anchoredPosition, Is.EqualTo(decorationPosition));
+            }
+            finally
+            {
+                tray.transform.SetParent(Root.transform, false);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RoomSeedDeterminesCardPositionsWithoutMovingDecoration()
+        {
+            Type network = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Photon.Pun.PhotonNetwork")).First(type => type != null);
+            Assert.That(Get(network, "IsConnected"), Is.False);
+            var offlineMode = network.GetProperty("OfflineMode");
+            bool savedOffline = (bool)Get(network, "OfflineMode");
+            GameObject tray = Object("Room card tray");
+            var first = (RectTransform)Card(tray.transform, "first").transform;
+            var second = (RectTransform)Card(tray.transform, "second").transform;
+            var third = (RectTransform)Card(tray.transform, "third").transform;
+            var decoration = (RectTransform)Object("Room tray decoration").transform;
+            decoration.SetParent(tray.transform, false);
+            first.anchoredPosition = new Vector2(10f, 0f);
+            second.anchoredPosition = new Vector2(20f, 0f);
+            third.anchoredPosition = new Vector2(30f, 0f);
+            decoration.anchoredPosition = new Vector2(40f, 0f);
+            Type shuffler = RuntimeType("DraggableCardShuffler");
+            tray.AddComponent(shuffler);
+
+            try
+            {
+                offlineMode.SetValue(null, true);
+                Assert.That(Call(network, "CreateRoom", "synthetic-card-seed", null, null, null), Is.True);
+                yield return null;
+                var properties = (IDictionary)Get(Get(network, "CurrentRoom"), "CustomProperties");
+                properties[Get(shuffler, "RoomSeedKey")] = 1;
+                tray.transform.SetParent(null, false);
+                yield return null;
+
+                Assert.That(first.anchoredPosition.x, Is.EqualTo(30f));
+                Assert.That(second.anchoredPosition.x, Is.EqualTo(10f));
+                Assert.That(third.anchoredPosition.x, Is.EqualTo(20f));
+                Assert.That(decoration.anchoredPosition, Is.EqualTo(new Vector2(40f, 0f)));
+            }
+            finally
+            {
+                tray.transform.SetParent(Root.transform, false);
+                if ((bool)Get(network, "InRoom"))
+                    Call(network, "LeaveRoom", false);
+                offlineMode.SetValue(null, savedOffline);
             }
         }
 
@@ -346,6 +492,49 @@ namespace SGH.Tests
             Assert.That(symptoms.transform.parent, Is.SameAs(home));
             Assert.That(symptoms.GetComponent<Image>().color, Is.EqualTo(Color.red));
         }
+
+        [UnityTest]
+        public IEnumerator MultipartTimeoutReturnsActiveCardToItsTray(
+            [ValueSource(nameof(MultipartCardStages))] int stage)
+        {
+            (string behavior, string slotType) = stage switch
+            {
+                4 => ("Activity2", "Activity2DropSlot"),
+                10 => ("Activity6", "Activity6DropSlot"),
+                _ => ("Activity9", "Activity9DropSlot")
+            };
+            Stage(stage);
+            state.gameObject.SetActive(false);
+            if (stage == 4)
+            {
+                Component manager = Component("Activity2PuzzleManager");
+                Set(manager, "input1", Input("15"));
+                Set(manager, "input2", Input("4"));
+                Set(state, "activity2PuzzleManager", manager);
+            }
+
+            Transform tray = Object("Card tray").transform;
+            Component slot = Slot(slotType, "synthetic step", false);
+            Component card = Card(tray, "synthetic step");
+            Set(card, "cardBehavior", Enum.Parse(Get(card, "cardBehavior").GetType(), behavior));
+            var rect = (RectTransform)card.transform;
+            var homePosition = new Vector2(24f, -32f);
+            rect.anchoredPosition = homePosition;
+            Root.SetActive(true);
+            yield return null;
+            Call(card, "ApplyLayoutState", slot.transform, Vector2.zero, Vector2.one);
+            card.GetComponent<Image>().color = Color.red;
+
+            Call(state, "OnTimerExpired");
+
+            Assert.That(slot.transform.childCount, Is.Zero);
+            Assert.That(rect.parent, Is.SameAs(tray));
+            Assert.That(rect.anchoredPosition, Is.EqualTo(homePosition));
+            Assert.That(card.GetComponent<Image>().color, Is.EqualTo(Color.white));
+            Assert.That(Convert.ToInt32(Get(state, "CurrentStage")), Is.EqualTo(stage));
+        }
+
+        private static readonly int[] MultipartCardStages = { 4, 10, 11 };
 
         [UnityTest]
         public IEnumerator SymptomsRequireEveryRegisteredSlotAndRejectWrongOrMissingCard()

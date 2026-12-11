@@ -72,6 +72,25 @@ namespace SGH.Tests
         }
 
         [Test]
+        public void CsvSortsPlayersAndKeepsTeamPagesInPuzzleOrder()
+        {
+            Call(logger, "ApplyEvent", 1, "synthetic-room", 3, "Zulu", 3, false, 5d, "late");
+            Call(logger, "ApplyEvent", 1, "synthetic-room", 2, "Alpha", 3, false, 5d, "second actor");
+            Call(logger, "ApplyEvent", 1, "synthetic-room", 1, "Alpha", 3, false, 5d, "first actor");
+            Answer(6, 3, true, "third page");
+            Answer(6, 1, true, "first page");
+            Call(logger, "WriteCsvIfNeeded");
+
+            var records = Parse(File.ReadAllText(Directory.GetFiles(directory, "*.csv").Single()));
+            int team = records.FindIndex(row => row.SequenceEqual(new[] { "TEAM_SUBMISSIONS" }));
+            Assert.That(records.Take(team).Where(row => row.Length > 8 && row[3] == "3")
+                    .Select(row => (row[2], row[8])),
+                Is.EqualTo(new[] { ("Alpha", "first actor"), ("Alpha", "second actor"), ("Zulu", "late") }));
+            Assert.That(records.Skip(team + 2).Where(row => row.Length > 4 && row[3] == "6").Select(row => row[4]),
+                Is.EqualTo(new[] { "Glucose Diary_1", "Glucose Diary_3" }));
+        }
+
+        [Test]
         public void FailedWriteCanRetryAndSuccessfulExportIsIdempotent()
         {
             Answer(3, 0, true, "synthetic");
@@ -90,6 +109,28 @@ namespace SGH.Tests
             Answer(3, 0, false, "synthetic early leave");
             Call(logger, "OnLeftRoom");
             Assert.That(Directory.GetFiles(directory, "*.csv").Length, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ExportFlushesOnlyValidActiveAttemptTime()
+        {
+            var stage = Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 3);
+            Call(logger, "RecordPuzzleEntered", stage, 42, "Synthetic player");
+            var attempts = (IDictionary)Get(logger, "localAttemptStartTimes");
+            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
+            attempts["42|3"] = now - 15d;
+            attempts["invalid-key"] = now - 90d;
+            attempts["43|7"] = now + 60d;
+
+            Call(logger, "WriteCsvIfNeeded");
+
+            var rows = (IDictionary)Get(logger, "statsByKey");
+            Assert.That(rows.Count, Is.EqualTo(1));
+            object row = rows.Values.Cast<object>().Single();
+            Assert.That(Get(row, "ActorNumber"), Is.EqualTo(42));
+            Assert.That(Get(row, "TimeTakenSeconds"), Is.GreaterThanOrEqualTo(15d));
+            Assert.That(attempts["42|3"], Is.GreaterThanOrEqualTo(now));
+            Assert.That(Directory.GetFiles(directory, "*.csv"), Has.Length.EqualTo(1));
         }
 
         [Test]

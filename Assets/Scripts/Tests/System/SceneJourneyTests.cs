@@ -209,10 +209,11 @@ namespace SGH.Tests
         public IEnumerator RealScenePuzzleChainAndIndependentEndingExit()
         {
             yield return SetupJourney();
-            yield return DriveCurrentGameSceneToLobby();
+            yield return DriveCurrentGameSceneToLobby(checkRetries: true);
         }
 
-        public IEnumerator DriveCurrentGameSceneToLobby(bool closeOpening = true, int participatingActor = 0, bool closeEnding = true, Action<int> onStage = null)
+        public IEnumerator DriveCurrentGameSceneToLobby(bool closeOpening = true, int participatingActor = 0,
+            bool closeEnding = true, Action<int> onStage = null, bool checkRetries = false)
         {
             var flow = One("PuzzleStateManager");
             if (closeOpening) CloseComic(All("SlideshowUI").First(c => (bool)Get(c, "advancePuzzleStageOnClose")));
@@ -263,6 +264,29 @@ namespace SGH.Tests
                 yield return null;
                 var panel = (GameObject)Get(flow, "Puzzle" + stage + "Panel");
                 int parts = stage == 4 || stage == 11 ? 2 : stage == 6 ? 3 : 1;
+                if (checkRetries)
+                {
+                    if (stage == 10)
+                    {
+                        var syringe = (TMP_Dropdown)Get(Get(flow, "insulinPuzzleManager"), "syringeDropdown");
+                        syringe.value = 1;
+                    }
+                    // These two timer checks start before the solver places any cards.
+                    else if (stage != 4 && stage != 11)
+                    {
+                        SolveInputs(stage, flow, panel);
+                    }
+
+                    Component timer = One("GameTimerManager");
+                    float expiredAt = (float)PhotonNetwork.Time - 1f;
+                    Set(timer, "timerEndTime", expiredAt);
+                    Call(flow, "OnTimerExpired");
+                    Assert.That(Convert.ToInt32(Get(flow, "CurrentStage")), Is.EqualTo(stage));
+                    Assert.That(panel.activeSelf, Is.True);
+                    Assert.That(Get(timer, "timerRunning"), Is.True);
+                    Assert.That((float)Get(timer, "timerEndTime"),
+                        Is.GreaterThanOrEqualTo(expiredAt + (float)Get(timer, "countdownDuration")));
+                }
                 if (stage == 10)
                 {
                     var insulin = Get(flow, "insulinPuzzleManager");
@@ -275,6 +299,24 @@ namespace SGH.Tests
                 }
                 for (int part = 0; part < parts; part++)
                 {
+                    if (checkRetries && (stage == 4 || stage == 6 || stage == 7 || stage == 11))
+                    {
+                        if (stage == 6)
+                        {
+                            object diary = Get(flow, "diaryPuzzleManager");
+                            foreach (object answer in (IEnumerable)Get(diary, "answers"))
+                                if ((int)Get(answer, "stage") == part + 1)
+                                    ((TMP_InputField)Get(answer, "field")).text = string.Empty;
+                        }
+                        string scoreKey = (string)Call(RuntimeType("PuzzleScoreTracker"), "GetRoomKey", stage);
+                        Call(flow, "Submit");
+                        yield return null;
+                        Assert.That(Convert.ToInt32(Get(flow, "CurrentStage")), Is.EqualTo(stage));
+                        Assert.That(panel.activeSelf, Is.True);
+                        var score = (System.Collections.IDictionary)PhotonNetwork.CurrentRoom.CustomProperties[scoreKey];
+                        Assert.That(score?["total"], Is.EqualTo(part + 1),
+                            $"Puzzle {stage}, part {part + 1}, records the incomplete submission");
+                    }
                     if (participatingActor > 0)
                     {
                         var views = panel.GetComponentsInChildren(RuntimeType("DraggableCard"), false).Cast<Component>()

@@ -19100,6 +19100,8 @@ MonoBehaviour:
   objectsToActivate:
   - {fileID: 1595557880}
   - {fileID: 376240266}
+  minimumStage: 7
+  slideshow: {fileID: 376240268}
   textUI: {fileID: 2024478295}
   newText: 2 weeks before death
 --- !u!65 &310432246
@@ -25582,6 +25584,8 @@ MonoBehaviour:
   objectsToActivate:
   - {fileID: 1595557880}
   - {fileID: 284054264}
+  minimumStage: 9
+  slideshow: {fileID: 284054266}
   textUI: {fileID: 0}
   newText: 
 --- !u!65 &400856418
@@ -41472,6 +41476,8 @@ MonoBehaviour:
   objectsToActivate:
   - {fileID: 1595557880}
   - {fileID: 1816229999}
+  minimumStage: 3
+  slideshow: {fileID: 1816230001}
   textUI: {fileID: 0}
   newText: 
 --- !u!65 &649874574
@@ -48550,6 +48556,8 @@ MonoBehaviour:
   objectsToActivate:
   - {fileID: 1595557880}
   - {fileID: 30443142}
+  minimumStage: 5
+  slideshow: {fileID: 30443144}
   textUI: {fileID: 0}
   newText: 
 --- !u!65 &740007576
@@ -54650,6 +54658,8 @@ MonoBehaviour:
   objectsToActivate:
   - {fileID: 1595557880}
   - {fileID: 1728113684}
+  minimumStage: 11
+  slideshow: {fileID: 1728113686}
   textUI: {fileID: 2024478295}
   newText: Today's date
 --- !u!65 &840095272
@@ -141757,6 +141767,12 @@ MonoBehaviour:
   puzzle3Object: {fileID: 1578039490}
   puzzle4Object: {fileID: 0}
   puzzle5Object: {fileID: 5130600388808461207}
+  storyComicTriggers:
+  - {fileID: 649874573}
+  - {fileID: 740007575}
+  - {fileID: 310432245}
+  - {fileID: 400856417}
+  - {fileID: 840095271}
   delayTransition: 2
   CurrentStage: 0
   Puzzle1Panel: {fileID: 791486485}

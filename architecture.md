@@ -32,7 +32,7 @@ There is no Unity-to-HTTP-API edge in the current code. Photon Cloud transports 
 | `Assets/Scripts/Interactable`, `Keypad` | Puzzle entry, pickups, highlighting, door hinge/unlock, world keypad buttons, synchronized moving object. |
 | `Assets/Scripts/Puzzle` | Stage/turn authority, validators, card and control synchronization, optional score summary, CSV logger and unused HTTP settings asset type. |
 | `Assets/Scripts/UI` | Shared clue/comic controls, queued notifications, sidebar, inventory rendering, loading UI, date labels. |
-| `StorylineDirector.cs`, `TriggerComic.cs`, `QueueNumberDisplay.cs` | Stage-driven scene effects, local comic triggers, queue/status display and flashing. |
+| `StorylineDirector.cs`, `TriggerComic.cs`, `QueueNumberDisplay.cs` | Stage-driven scene effects, room-wide comic triggers, queue/status display and flashing. |
 | `core/DateFormatAttribute.cs` | Inspector date-format selector and preview, with editor-only drawer guarded by `UNITY_EDITOR`. |
 | `Assets/Scenes`, `Assets/Prefabs`, `Assets/Resources` | Scene references, answer configuration, UI events, Photon-instantiated Doctor/Nurse/Therapist prefabs. |
 | `backend/SghCsvEmailApi` | Independent ASP.NET Core .NET 10 multipart CSV-to-email service. |
@@ -197,7 +197,7 @@ Recovery limitations:
 
 - Room TTL is not permanent persistence; local caching can be cleared when only one active player remains.
 - Buffered stage/door/reward effects and room control state recover parts of the game, not every local UI flag or callback.
-- Multipart progression, trigger first-view flags, and local comic triggers have no complete durable snapshot.
+- Multipart progression and puzzle trigger first-view flags have no complete durable snapshot.
 - Analytics dictionaries live on the master; no replay or transfer reconstructs historic rows on a new master.
 - SMTP credentials and organiser identity do not follow master ownership.
 - Replaying buffered completion effects can re-emit rewards/movement/timer side effects; replay and duplicate completion require testing.
@@ -220,7 +220,7 @@ StorylineDirector polls on unscaled time every 0.1 seconds. With scene masterCon
 
 Scene directives open Comic 1 at stage 0, update timeline text at stages 3/5, flash Physician Room and Pharmacy boards, enable prescription/intervention pickups as progression permits, open the nurse dialogue at 9, and enable the last-stage comic trigger at 11. Some exit notifications say to continue beyond the door after 3 seconds; stage 8 uses 38 seconds. DynamicDateText, Diary, and Prescription use local DateTime; StorylineDirector can format dates on the broadcasting master. QueueNumberDisplay animates alpha/emission on unscaled time and optionally synchronizes text/flash through Photon.
 
-TriggerComic is a local once-only collider script: any Player-tagged collider can activate assigned objects and text. It has no Photon ownership filter or direct broadcast. Do not infer synchronized comic opening merely because avatars are networked.
+The owning avatar client requests a comic when it enters an unlocked `TriggerComic`. The master checks the configured trigger and current puzzle stage, then records `StoryComic_Requested_<stage>` in the room. Clients use that property and the existing slideshow close round to present the comic when the shared Clue root is free. Rejoining clients can open an unfinished comic using the existing round. The slideshow’s `_Done` property prevents a completed comic from reopening in the same room.
 
 `ClueUI.ShowById` hides active slideshows before taking the shared button, enables the panel, establishes gate keys, unlocks the cursor, sets local timescale to zero, and clears unread count. In GameScene, regular clues, collected image detail, and SlideshowUI share Close (fileID 1956943073) beneath Clue. Scene clue IDs can map to puzzle panels as well as document panels; inspect mappings before changing them.
 

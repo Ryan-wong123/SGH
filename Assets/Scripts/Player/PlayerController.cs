@@ -248,6 +248,11 @@ internal sealed class MobilePlayerControls
 
     internal void ReadTouches(bool enabled)
     {
+        ReadTouchFrame(enabled, enabled ? Input.touchCount : 0, Input.GetTouch);
+    }
+
+    private void ReadTouchFrame(bool enabled, int touchCount, System.Func<int, Touch> readTouch)
+    {
         canvas.gameObject.SetActive(enabled);
         LookDelta = Vector2.zero;
         if (!enabled)
@@ -268,9 +273,9 @@ internal sealed class MobilePlayerControls
 
         bool foundMove = false;
         bool foundLook = false;
-        for (int i = 0; i < Input.touchCount; i++)
+        for (int i = 0; i < touchCount; i++)
         {
-            Touch touch = Input.GetTouch(i);
+            Touch touch = readTouch(i);
             if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
                 continue;
 

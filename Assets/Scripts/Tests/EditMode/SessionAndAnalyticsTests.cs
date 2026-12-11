@@ -254,6 +254,108 @@ namespace SGH.Tests
             }
         }
 
+        [Test]
+        public void RoomControlsInitializeAndRouteClicksWithoutAConnection()
+        {
+            Type photon = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Photon.Pun.PhotonNetwork")).First(type => type != null);
+            Assert.That(Get(photon, "IsConnected"), Is.False);
+            var autoSync = photon.GetProperty("AutomaticallySyncScene");
+            object previousAutoSync = autoSync.GetValue(null);
+            Component join = Component("JoinRoomManager");
+            Button refresh = Object("Refresh rooms").AddComponent<Button>();
+            Button start = Object("Start game").AddComponent<Button>();
+            Button confirm = Object("Confirm join").AddComponent<Button>();
+            Button toggle = Object("Toggle rooms").AddComponent<Button>();
+            GameObject panel = Object("Room list");
+            var selected = Object("Selected room").AddComponent<TextMeshProUGUI>();
+            var feedback = Object("Join feedback").AddComponent<TextMeshProUGUI>();
+            TMP_InputField password = Input("old room code");
+            Set(join, "refreshButton", refresh);
+            Set(join, "startGameButton", start);
+            Set(join, "confirmJoinRoomButton", confirm);
+            Set(join, "toggleRoomListPanelButton", toggle);
+            Set(join, "roomListPanel", panel);
+            Set(join, "selectedRoomLabelText", selected);
+            Set(join, "joinRoomFeedbackText", feedback);
+            Set(join, "roomPasswordInputField", password);
+
+            try
+            {
+                Call(join, "Start");
+                Assert.That(autoSync.GetValue(null), Is.True);
+                Assert.That(selected.text, Is.EqualTo("Selected Room: None"));
+                Assert.That(password.text, Is.Empty);
+                toggle.onClick.Invoke();
+                Assert.That(panel.activeSelf, Is.False);
+                toggle.onClick.Invoke();
+                Assert.That(panel.activeSelf, Is.True);
+                confirm.onClick.Invoke();
+                Assert.That(feedback.text, Is.EqualTo("Select a room first."));
+                feedback.text = string.Empty;
+                password.onSubmit.Invoke("unused");
+                Assert.That(feedback.text, Is.EqualTo("Select a room first."));
+                LogAssert.Expect(LogType.Log, "Refreshing room list");
+                refresh.onClick.Invoke();
+                start.onClick.Invoke();
+                Assert.That(Get(photon, "CurrentRoom"), Is.Null);
+            }
+            finally
+            {
+                autoSync.SetValue(null, previousAutoSync);
+            }
+        }
+
+        [Test]
+        public void ConnectionCallbacksClearRetryStateAndDoNotReconnectWithoutARoom()
+        {
+            Component lobby = Component("Network");
+            Type type = lobby.GetType();
+            Type photon = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Photon.Pun.PhotonNetwork")).First(candidate => candidate != null);
+            Type cause = lobby.GetType().GetMethod("OnDisconnected").GetParameters()[0].ParameterType;
+            string cacheKey = (string)Get(type, "RejoinRoomPrefKey");
+            bool hadCache = PlayerPrefs.HasKey(cacheKey);
+            string previousCache = PlayerPrefs.GetString(cacheKey);
+            object previousAttempt = Get(type, "isAttemptingStoredRoomRejoin");
+            object previousReconnect = Get(type, "isReconnectingToMaster");
+            object previousLeave = Get(type, "leavingRejectedStoredRoomRejoin");
+
+            try
+            {
+                Assert.That(Get(photon, "IsConnected"), Is.False);
+                PlayerPrefs.DeleteKey(cacheKey);
+                Set(type, "isReconnectingToMaster", true);
+                Call(lobby, "OnConnectedToMaster");
+                Assert.That(Get(type, "isReconnectingToMaster"), Is.False);
+
+                object reason = Enum.Parse(cause, "DisconnectByClientLogic");
+                LogAssert.Expect(LogType.Error, "Disconnected from Photon: DisconnectByClientLogic");
+                Call(lobby, "OnDisconnected", reason);
+                Assert.That(Get(type, "isReconnectingToMaster"), Is.False);
+                Assert.That(Get(photon, "IsConnected"), Is.False);
+
+                PlayerPrefs.SetString(cacheKey, "Synthetic room");
+                Set(type, "isAttemptingStoredRoomRejoin", true);
+                Set(type, "leavingRejectedStoredRoomRejoin", true);
+                Call(lobby, "OnLeftRoom");
+                Assert.That(PlayerPrefs.HasKey(cacheKey), Is.False);
+                Assert.That(Get(type, "isAttemptingStoredRoomRejoin"), Is.False);
+                Assert.That(Get(type, "leavingRejectedStoredRoomRejoin"), Is.False);
+            }
+            finally
+            {
+                Set(type, "isAttemptingStoredRoomRejoin", previousAttempt);
+                Set(type, "isReconnectingToMaster", previousReconnect);
+                Set(type, "leavingRejectedStoredRoomRejoin", previousLeave);
+                if (hadCache)
+                    PlayerPrefs.SetString(cacheKey, previousCache);
+                else
+                    PlayerPrefs.DeleteKey(cacheKey);
+                PlayerPrefs.Save();
+            }
+        }
+
         [TestCase("None", "Select a room first.", true)]
         [TestCase("Removed", "Select a room to enter its password.", true)]
         [TestCase("Waiting", "Incorrect password.", false)]

@@ -256,16 +256,48 @@ namespace SGH.Tests
             Assert.That(Get(door, "HasBeenOpened"), Is.True, "Chest entry uses historical opening, not current lid angle");
         }
 
-        [Test]
-        public void ComicTriggerRequiresPlayerAndActivatesOnlyOnce()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ComicTriggerRequiresPlayerAndActivatesOnlyOnce(bool hasLabel)
         {
+            Component flow = Component("PuzzleStateManager");
+            Type stage = RuntimeType("PuzzleStateManager+PuzzleStage");
             Component comic = Component("TriggerComic");
+            Set(comic, "minimumStage", Enum.ToObject(stage, 3));
             GameObject target = Object("Comic target"); target.SetActive(false);
             Set(comic, "objectsToActivate", new[] { target });
+            var label = hasLabel ? Object("Comic label").AddComponent<TextMeshProUGUI>() : null;
+            if (hasLabel)
+            {
+                label.text = "Before entry";
+                Set(comic, "textUI", label);
+                Set(comic, "newText", "After entry");
+            }
             BoxCollider other = Object("Other collider").AddComponent<BoxCollider>();
-            Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.False);
-            other.tag = "Player"; Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.True);
-            target.SetActive(false); Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.False);
+            Type flowType = flow.GetType();
+            object previousFlow = Get(flowType, "Instance");
+            Set(flowType, "Instance", flow);
+            try
+            {
+                Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.False);
+                if (hasLabel)
+                    Assert.That(label.text, Is.EqualTo("Before entry"));
+                other.tag = "Player"; Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.False);
+                Set(flow, "CurrentStage", Enum.ToObject(stage, 3));
+                Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.True);
+                if (hasLabel)
+                {
+                    Assert.That(label.text, Is.EqualTo("After entry"));
+                    label.text = "Dismissed";
+                }
+                target.SetActive(false); Call(comic, "OnTriggerEnter", other); Assert.That(target.activeSelf, Is.False);
+                if (hasLabel)
+                    Assert.That(label.text, Is.EqualTo("Dismissed"));
+            }
+            finally
+            {
+                Set(flowType, "Instance", previousFlow);
+            }
         }
 
         [TestCase(0)] [TestCase(1)] [TestCase(2)]
@@ -302,6 +334,73 @@ namespace SGH.Tests
             Assert.That(Get(player, "verticalRotation"), Is.EqualTo(0f));
             Assert.That(Quaternion.Angle(cameraRoot.localRotation, Quaternion.identity), Is.LessThan(0.1f));
             Assert.That(Quaternion.Angle(player.transform.rotation, Quaternion.Euler(0f, 30f, 0f)), Is.LessThan(0.1f));
+        }
+
+        [Test]
+        public void TilePuzzleChecksEveryTileAndRestartsWithQuarterTurns()
+        {
+            Component manager = Component("PuzzleTileManager");
+            Component first = Component("PuzzleTile", "First tile");
+            Component second = Component("PuzzleTile", "Second tile");
+            Array tiles = Array.CreateInstance(first.GetType(), 2);
+            tiles.SetValue(first, 0);
+            tiles.SetValue(second, 1);
+            Set(manager, "tiles", tiles);
+            Type managerType = manager.GetType();
+            object previous = Get(managerType, "Instance");
+            var randomState = UnityEngine.Random.state;
+
+            try
+            {
+                Call(manager, "Awake");
+                Call(first, "Awake");
+                Call(second, "Awake");
+                Assert.That(Get(managerType, "Instance"), Is.SameAs(manager));
+                int initial = (int)Get(first, "currentRotation");
+                Set(first, "correctRotation", (initial + 90) % 360);
+                Set(second, "correctRotation", Get(second, "currentRotation"));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning,
+                    "First tile is NOT correctly rotated. Current rotation is incorrect.");
+                Assert.That(Call(manager, "CheckPuzzleSolved"), Is.False);
+                Call(first, "RotateTile");
+                Assert.That(first.transform.eulerAngles.z, Is.EqualTo((initial + 90) % 360).Within(0.01f));
+                Assert.That(Call(manager, "CheckPuzzleSolved"), Is.True);
+
+                first.transform.localRotation = Quaternion.Euler(0f, 0f, 17f);
+                second.transform.localRotation = Quaternion.Euler(0f, 0f, 38f);
+                Call(manager, "ResetPuzzle");
+                foreach (Component tile in tiles)
+                {
+                    float rotation = tile.transform.localEulerAngles.z;
+                    Assert.That(rotation / 90f, Is.EqualTo(Mathf.Round(rotation / 90f)).Within(0.001f));
+                }
+            }
+            finally
+            {
+                Set(managerType, "Instance", previous);
+                UnityEngine.Random.state = randomState;
+            }
+        }
+
+        [Test]
+        public void RemoteAvatarDisablesItsCameraWithoutTakingLocalControl()
+        {
+            Component remote = Component("PlayerController");
+            Type type = remote.GetType();
+            Type viewType = type.GetProperty("photonView").PropertyType;
+            Component view = remote.gameObject.AddComponent(viewType);
+            GameObject camera = Object("Remote avatar camera");
+            camera.transform.SetParent(remote.transform, false);
+            Set(remote, "cameraRoot", camera.transform);
+            Set(remote, "playerCamera", camera.AddComponent<Camera>());
+            Set(view, "<IsMine>k__BackingField", false);
+            object previousLocal = Get(type, "Local");
+
+            Call(remote, "Start");
+            Call(remote, "Update");
+
+            Assert.That(camera.activeSelf, Is.False);
+            Assert.That(Get(type, "Local"), Is.SameAs(previousLocal));
         }
 
         [Test]
@@ -615,6 +714,61 @@ namespace SGH.Tests
         public void StorylineOnlyRemovesRecognizedDateTokens(string template, string expected)
         {
             Assert.That(Call(RuntimeType("StorylineDirector"), "RemoveDateTokens", template), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void LocalStorylineAppliesStageObjectsAndTextOnlyWhenStageChanges()
+        {
+            Component director = Component("StorylineDirector");
+            Component flow = Component("PuzzleStateManager");
+            Set(director, "puzzleStateManager", flow);
+            Set(director, "masterControls", false);
+            Type stageType = RuntimeType("PuzzleStateManager+PuzzleStage");
+            object first = Enum.ToObject(stageType, 1);
+            object second = Enum.ToObject(stageType, 2);
+            var oldProp = Object("Previous stage object");
+            var newProp = Object("Next stage object");
+            oldProp.SetActive(false);
+            newProp.SetActive(false);
+
+            object firstDirective = Nested("StorylineDirector", "StageDirective");
+            Set(firstDirective, "stage", first);
+            ((IList)Get(firstDirective, "activateOnEnter")).Add(oldProp);
+            ((IList)Get(firstDirective, "deactivateOnExit")).Add(oldProp);
+            object secondDirective = Nested("StorylineDirector", "StageDirective");
+            Set(secondDirective, "stage", second);
+            ((IList)Get(secondDirective, "activateOnEnter")).Add(newProp);
+            var queueLabel = Object("Queue number").AddComponent<TextMeshProUGUI>();
+            object queueDirective = Nested("StorylineDirector", "QueueDisplayDirective");
+            Set(queueDirective, "display", queueLabel);
+            Set(queueDirective, "text", "Queue {n}");
+            ((IList)Get(secondDirective, "queueDisplayDirectives")).Add(queueDirective);
+            var statusLabel = Object("Stage status").AddComponent<TextMeshProUGUI>();
+            object statusDirective = Nested("StorylineDirector", "StatusTextDirective");
+            Set(statusDirective, "target", statusLabel);
+            Set(statusDirective, "template", "Stage {n}");
+            Set(statusDirective, "dateFormat", "'review day'");
+            ((IList)Get(secondDirective, "statusTextDirectives")).Add(statusDirective);
+            var onEnter = new UnityEvent();
+            int entered = 0;
+            onEnter.AddListener(() => entered++);
+            Set(secondDirective, "onEnter", onEnter);
+            var directives = (IList)Get(director, "directives");
+            directives.Add(firstDirective);
+            directives.Add(secondDirective);
+
+            Set(flow, "CurrentStage", first);
+            Call(director, "TryDetectAndApply", true);
+            Assert.That(oldProp.activeSelf, Is.True);
+            Assert.That(newProp.activeSelf, Is.False);
+            Set(flow, "CurrentStage", second);
+            Call(director, "TryDetectAndApply", false);
+            Call(director, "TryDetectAndApply", false);
+            Assert.That(oldProp.activeSelf, Is.False);
+            Assert.That(newProp.activeSelf, Is.True);
+            Assert.That(queueLabel.text, Is.EqualTo("Queue 2"));
+            Assert.That(statusLabel.text, Is.EqualTo("Stage 2 review day"));
+            Assert.That(entered, Is.EqualTo(1));
         }
 
         [TestCase(false)]

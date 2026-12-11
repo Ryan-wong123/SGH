@@ -70,6 +70,7 @@ public class SlideshowUI : MonoBehaviourPunCallbacks // Declares this UI type.
     private bool closeListenerRegistered; // Declares a field, property, or member used by this UI script.
     private bool pendingCloseClick; // Declares a field, property, or member used by this UI script.
     private bool hasStartedRoomTransition; // Declares a field, property, or member used by this UI script.
+    private bool resumeTriggeredComicRound;
     private static SlideshowUI activeInstance; // Declares a field, property, or member used by this UI script.
 
     [Header("Image Layout")] // Adds a labeled section in the Unity Inspector.
@@ -490,10 +491,30 @@ public class SlideshowUI : MonoBehaviourPunCallbacks // Declares this UI type.
         SetLocalPlayerCloseClicked(false); // Runs this line of UI logic.
     } // Ends this code block.
 
+    internal bool PrepareTriggeredComic()
+    {
+        var room = PhotonNetwork.CurrentRoom;
+        if (room == null)
+            return false;
+
+        string key = BuildComicClosePropertyKey();
+        if (room.CustomProperties.TryGetValue(key + "_Done", out object done) && done is true)
+            return false;
+
+        resumeTriggeredComicRound = room.CustomProperties.TryGetValue(key + "_Round", out object round) &&
+            round is int roundNumber && roundNumber > 0;
+
+        // Wait for the master to start the close round before taking the shared Close button.
+        return PhotonNetwork.IsMasterClient || resumeTriggeredComicRound;
+    }
+
     private void BeginCloseGateRoundIfNeeded() // Declares a method used by this UI script.
     { // Starts this code block.
         if (!ShouldUseSharedCloseGate() || !PhotonNetwork.IsMasterClient || PhotonNetwork.CurrentRoom == null) // Checks this condition before continuing.
             return; // Returns this result to the caller.
+
+        if (resumeTriggeredComicRound)
+            return;
 
         int nextRound = GetCurrentCloseRound() + 1; // Creates a local value used by the following UI logic.
 
