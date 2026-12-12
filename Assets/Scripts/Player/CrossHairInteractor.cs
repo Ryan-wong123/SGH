@@ -94,6 +94,11 @@ public class CrosshairInteractor : MonoBehaviourPun // Defines a Photon-aware Un
         { // Starts the valid-target block.
             // Update UI + highlight // Introduces the UI and highlight refresh step.
             string prompt = interactable?.GetInteractionPrompt();
+            // The mortuary rack's mover also implements IHighlightable. Let its stage-gated
+            // trigger own the effect, leaving the cache empty until the prompt becomes available.
+            if (interactable is PuzzleTrigger trigger && trigger.TryGetComponent<MovementTargetForward>(out _))
+                highlightable = string.IsNullOrEmpty(prompt) ? null : trigger;
+
             bool canInteract = button != null || !string.IsNullOrEmpty(prompt);
             if (touch)
             {
