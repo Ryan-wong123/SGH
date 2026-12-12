@@ -267,7 +267,7 @@ public class Network : MonoBehaviourPunCallbacks // Defines a Photon callback-en
         return PhotonNetwork.JoinLobby();
     }
 
-    private bool TryRejoinCachedRoom() // Attempts to rejoin the room saved in PlayerPrefs.
+    protected bool TryRejoinCachedRoom() // Attempts to rejoin the room saved in PlayerPrefs.
     { // Starts the TryRejoinCachedRoom method body.
         string cachedRoomName = GetCachedRoomName(); // Reads the saved room name.
         if (string.IsNullOrWhiteSpace(cachedRoomName) || !PhotonNetwork.IsConnectedAndReady || PhotonNetwork.InRoom) // Checks whether rejoining is possible now.
@@ -280,6 +280,7 @@ public class Network : MonoBehaviourPunCallbacks // Defines a Photon callback-en
             ? $"Attempting to rejoin cached room '{cachedRoomName}'." // Message used when Photon starts the rejoin attempt.
             : $"Failed to start rejoin for cached room '{cachedRoomName}'."); // Message used when Photon cannot start the rejoin attempt.
 
+        if (!isAttemptingStoredRoomRejoin) ShowStartScreen();
         return isAttemptingStoredRoomRejoin; // Reports whether the rejoin attempt started.
     } // Ends the TryRejoinCachedRoom method body.
 
@@ -317,6 +318,8 @@ public class Network : MonoBehaviourPunCallbacks // Defines a Photon callback-en
     public override void OnDisconnected(DisconnectCause cause) // Runs when Photon disconnects from the server.
     { // Starts the OnDisconnected callback body.
         if (GetType() != typeof(Network)) return; // Avoid parallel reconnect requests from room-list and room-creation components.
+        if (cause == DisconnectCause.ApplicationQuit) return;
+        if (isAttemptingStoredRoomRejoin || isReconnectingToMaster) ShowStartScreen();
         Debug.LogError($"Disconnected from Photon: {cause}"); // Logs the disconnect reason as an error.
 
         string cachedRoomName = GetCachedRoomName(); // Reads any saved room name for reconnection.
@@ -338,6 +341,12 @@ public class Network : MonoBehaviourPunCallbacks // Defines a Photon callback-en
 
     public override void OnJoinedRoom() // Runs when Photon confirms the local player joined a room.
     { // Starts the OnJoinedRoom callback body.
+        if (homePanel != null)
+        {
+            homePanel.SetActive(false);
+            var create = GetComponent<CreateRoomManager>();
+            if (create != null) create.HideCreateRoomPanel();
+        }
         CacheCurrentRoomForRejoin(); // Saves the room name if it is worth rejoining later.
         ApplyLocalPlayerTag(); // Applies the local player tag inside the joined room.
         isAttemptingStoredRoomRejoin = false; // Clears the saved-room rejoin attempt flag.
@@ -345,14 +354,31 @@ public class Network : MonoBehaviourPunCallbacks // Defines a Photon callback-en
 
     public override void OnLeftRoom() // Runs when Photon confirms the local player left a room.
     { // Starts the OnLeftRoom callback body.
-        bool shouldReturnToLobby = leavingRejectedStoredRoomRejoin; // Captures whether this leave should return to lobby.
-        ClearCachedRoomRejoin(); // Clears saved room and reconnect state.
-
-        if (shouldReturnToLobby && PhotonNetwork.IsConnectedAndReady && !PhotonNetwork.InLobby) // Checks whether the client should re-enter the lobby.
+        // Photon also calls OnLeftRoom when the transport drops.
+        if (!leavingRejectedStoredRoomRejoin) return;
+        ClearCachedRoomRejoin();
+        if (PhotonNetwork.IsConnectedAndReady && !PhotonNetwork.InLobby) // Checks whether the client should re-enter the lobby.
         { // Starts the return-to-lobby branch.
             TryJoinLobby(); // Requests entry to the Photon lobby only when Photon is ready.
         } // Ends the return-to-lobby branch.
     } // Ends the OnLeftRoom callback body.
+
+    private void ShowStartScreen()
+    {
+        // The three Lobby components share a GameObject. Only Network owns the home form.
+        if (GetType() != typeof(Network))
+        {
+            foreach (var component in GetComponents<Network>())
+                if (component.GetType() == typeof(Network)) component.ShowStartScreen();
+            return;
+        }
+        if (joinRoomManager != null) joinRoomManager.HideRoomScreens();
+        var create = GetComponent<CreateRoomManager>();
+        if (create != null) create.HideCreateRoomPanel();
+        if (homePanel == null) return;
+        if (usernameInput != null) ClearLegacySavedNickname();
+        homePanel.SetActive(true);
+    }
 
     public override void OnJoinRoomFailed(short returnCode, string message) // Runs when Photon fails to join a room.
     { // Starts the OnJoinRoomFailed callback body.
@@ -364,6 +390,7 @@ public class Network : MonoBehaviourPunCallbacks // Defines a Photon callback-en
             return; // Leaves normal join failures for other UI or logic to handle.
         } // Ends the non-cached-failure branch.
 
+        ShowStartScreen();
         if (returnCode == ErrorCode.JoinFailedFoundActiveJoiner)
             isAttemptingStoredRoomRejoin = false; // Keep the room name while Photon still considers the previous connection active.
         else

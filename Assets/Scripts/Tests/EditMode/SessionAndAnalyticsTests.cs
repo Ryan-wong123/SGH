@@ -337,6 +337,11 @@ namespace SGH.Tests
 
                 PlayerPrefs.SetString(cacheKey, "Synthetic room");
                 Set(type, "isAttemptingStoredRoomRejoin", true);
+                Set(type, "leavingRejectedStoredRoomRejoin", false);
+                Call(lobby, "OnLeftRoom");
+                Assert.That(PlayerPrefs.GetString(cacheKey), Is.EqualTo("Synthetic room"));
+                Call(Component("GameManager"), "OnLeftRoom");
+                Assert.That(PlayerPrefs.GetString(cacheKey), Is.EqualTo("Synthetic room"));
                 Set(type, "leavingRejectedStoredRoomRejoin", true);
                 Call(lobby, "OnLeftRoom");
                 Assert.That(PlayerPrefs.HasKey(cacheKey), Is.False);
@@ -492,11 +497,23 @@ namespace SGH.Tests
             object previousLeave = Get(networkType, "leavingRejectedStoredRoomRejoin");
             try
             {
+                var home = Object("Home");
+                home.SetActive(false);
+                var join = Component("JoinRoomManager");
+                var waiting = Object("Waiting room");
+                var list = Object("Room list");
+                Set(network, "homePanel", home);
+                Set(network, "joinRoomManager", join);
+                Set(join, "roomPanel", waiting);
+                Set(join, "roomListPanel", list);
                 PlayerPrefs.SetString(cacheKey, "Synthetic cached room");
                 Set(networkType, "isAttemptingStoredRoomRejoin", true);
 
                 Call(network, "OnJoinRoomFailed", Convert.ToInt16(Get(errorCode, codeName)), "Synthetic result");
 
+                Assert.That(home.activeSelf, Is.True);
+                Assert.That(waiting.activeSelf, Is.False);
+                Assert.That(list.activeSelf, Is.False);
                 Assert.That(PlayerPrefs.HasKey(cacheKey), Is.EqualTo(keepsRoom));
                 Assert.That(Get(networkType, "isAttemptingStoredRoomRejoin"), Is.False);
             }
@@ -883,7 +900,7 @@ namespace SGH.Tests
             object options = Call(RuntimeType("CreateRoomManager"), "BuildRoomOptions", (byte)4, "ABC234");
             Assert.That(Get(options, "MaxPlayers"), Is.EqualTo(4));
             Assert.That(Get(options, "PlayerTtl"), Is.EqualTo(600000));
-            Assert.That(Get(options, "EmptyRoomTtl"), Is.EqualTo(300000));
+            Assert.That(Get(options, "EmptyRoomTtl"), Is.Zero);
             Assert.That(Get(options, "PublishUserId"), Is.True);
             var properties = (IDictionary)Get(options, "CustomRoomProperties");
             Assert.That(properties.Count, Is.EqualTo(2));

@@ -202,7 +202,7 @@ public class JoinRoomManager : Network // Defines a room-list manager that also 
             }
 
             SetJoinFeedback("Rejoining game...", false);
-            isAttemptingListedGameRejoin = PhotonNetwork.RejoinRoom(selectedRoomName);
+            isAttemptingListedGameRejoin = TryRejoinCachedRoom();
             if (!isAttemptingListedGameRejoin)
                 SetJoinFeedback("Could not start rejoining. Try again after reconnecting.", true);
             return;
@@ -227,8 +227,8 @@ public class JoinRoomManager : Network // Defines a room-list manager that also 
         var options = new RoomOptions
         {
             MaxPlayers = maxPlayersPerRoom,
-            PlayerTtl = 600000,
-            EmptyRoomTtl = 300000,
+            PlayerTtl = CreateRoomManager.PlayerRejoinTtlMs,
+            EmptyRoomTtl = CreateRoomManager.EmptyRoomTtlMs,
             PublishUserId = true,
             CustomRoomProperties = new Hashtable { { GameStartedPropertyKey, false } },
             CustomRoomPropertiesForLobby = new[] { GameStartedPropertyKey }
@@ -237,6 +237,13 @@ public class JoinRoomManager : Network // Defines a room-list manager that also 
         PhotonNetwork.CreateRoom(null, options); // Creates a fallback room while preserving its organiser identity without exposing an email address.
     } // Ends the OnJoinRandomFailed callback body.
 
+    internal void HideRoomScreens()
+    {
+        if (roomPanel != null) roomPanel.SetActive(false);
+        if (roomListPanel != null) roomListPanel.SetActive(false);
+        if (toggleRoomListPanelButton != null) toggleRoomListPanelButton.gameObject.SetActive(false);
+    }
+
     public override void OnJoinedRoom() // Runs when Photon confirms that the local player joined a room.
     { // Starts the OnJoinedRoom callback body.
         base.OnJoinedRoom(); // Runs the base room-joined handling from Network.
@@ -244,11 +251,19 @@ public class JoinRoomManager : Network // Defines a room-list manager that also 
         SetFallbackRoomOrganizer(); // Records this client only when it created the fallback room.
         Debug.Log($"Joined Room: {PhotonNetwork.CurrentRoom.Name}"); // Logs the joined room name.
         //hide room list panel and show current room panel
-        toggleRoomListPanelButton.gameObject.SetActive(false); // Hides the room-list toggle button while in a room.
-        roomListPanel.SetActive(false); // Hides the room list panel.
-        roomPanel.SetActive(true); // Shows the joined-room panel.
+        HideRoomScreens();
+        // PUN synchronizes non-masters to the running scene on join. Never show the
+        // waiting room (including character selection) during that handoff.
+        bool started = HasGameStarted(PhotonNetwork.CurrentRoom);
+        if (started)
+        {
+            // PUN skips automatic scene loading for the master.
+            if (PhotonNetwork.IsMasterClient) PhotonNetwork.LoadLevel("GameScene");
+            return;
+        } // Shows the joined-room panel.
 
         //show the player count and the players in that room
+        roomPanel.SetActive(true);
         PopulatePlayerList(); // Builds the list of players currently in the room.
         UpdatePlayerCountUI(); // Updates the room player count label.
         UpdateRoomPasswordDisplay(); // Updates the room password display label.

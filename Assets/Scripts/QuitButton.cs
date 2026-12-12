@@ -4,6 +4,7 @@ public class QuitButton : MonoBehaviour // Declares this type.
 { // Starts this code block.
     public void QuitGame() // Declares a method used by this script.
     { // Starts this code block.
+        Network.ClearCachedRoomRejoin();
 #if UNITY_EDITOR // Starts a conditional compilation block.
         UnityEditor.EditorApplication.isPlaying = false; // Updates this value.
 #else // Starts the alternate conditional compilation branch.

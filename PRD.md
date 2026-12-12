@@ -21,7 +21,7 @@ The team shares progression, supported puzzle inputs, card layouts, clues, and i
 5. The waiting room shows names, population, and password. Only the master starts; `StartGame` has no all-ready requirement. The room stays visible and open, is marked as in progress, and all clients load GameScene through Photon. The Lobby lists it as a rejoin option; only a player with that room cached locally can select its rejoin path.
 6. Each client spawns its avatar after a short readiness delay, using sorted actor number to select one of four spawn points; overflow uses the first point.
 
-The room allows inactive actors to rejoin for ten minutes and retains an empty room for five minutes. Clients cache the room name even if they are the last active player; an empty room can still expire, and a cached name does not guarantee that Photon can restore the actor. This is temporary session recovery, not save/load.
+Disconnected players can rejoin for up to ten minutes while another player remains active. Photon removes the room when the last active player leaves. The in-game Quit and Leave controls clear the saved room. Unexpected exits preserve it for a recovery attempt. Rejoining a running game skips character selection. Failed recovery returns to the start screen.
 
 ### Player controls
 

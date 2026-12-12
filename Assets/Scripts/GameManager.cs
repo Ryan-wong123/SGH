@@ -61,6 +61,11 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
             return; // Leaves early because the rejoin process has started.
         } // Ends the successful-rejoin-start block.
 
+        if (!string.IsNullOrWhiteSpace(Network.GetCachedRoomName()) && !PhotonNetwork.InRoom)
+        {
+            SceneManager.LoadScene("Lobby");
+            return;
+        }
         Network.TryJoinLobby(); // Joins the Photon lobby only when Photon is ready and not already joining.
     } // Ends the OnConnectedToMaster callback body.
 
@@ -69,7 +74,16 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
         hasSpawned = false; // Allows the local player model to be respawned after reconnecting.
         spawnRoutine = null; // Clears any delayed spawn coroutine reference after disconnection.
 
-        if (string.IsNullOrWhiteSpace(targetSceneName)) // Checks whether this disconnect was not caused by a requested scene transition.
+        if (cause == DisconnectCause.ApplicationQuit) return;
+        if (isReconnectingToGameplayRoom && isAttemptingGameplayRejoin)
+        {
+            // The recovery connection itself failed. Preserve the cache for a later retry.
+            SceneManager.LoadScene("Lobby");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(targetSceneName) &&
+            string.IsNullOrWhiteSpace(pendingSceneAfterLeavingRoom)) // Checks whether this disconnect was not caused by a requested scene transition.
         { // Starts the gameplay reconnect block.
             TryReconnectToGameplayRoom(); // Attempts to recover the cached gameplay room connection.
         } // Ends the gameplay reconnect block.
@@ -160,7 +174,7 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
         Debug.Log($"ReconnectAndRejoin could not start for '{cachedRoomName}'. Reconnecting before rejoin."); // Logs the fallback reconnect path.
         if (!PhotonNetwork.Reconnect()) // Attempts a plain Photon reconnect first.
         { // Starts the reconnect-fallback block.
-            PhotonNetwork.ConnectUsingSettings(); // Starts a fresh Photon connection when reconnect cannot start.
+            if (!PhotonNetwork.ConnectUsingSettings()) SceneManager.LoadScene("Lobby"); // Starts a fresh Photon connection when reconnect cannot start.
         } // Ends the reconnect-fallback block.
     } // Ends the TryReconnectToGameplayRoom method body.
 
@@ -245,8 +259,9 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
     [PunRPC] // Marks the next method as callable through Photon RPC.
     private void RPC_LeaveRoom(string sceneName) // Runs on clients when a restart/leave RPC is received.
     { // Starts the RPC_LeaveRoom method body.
+        Network.ClearCachedRoomRejoin();
         targetSceneName = sceneName; // Stores the scene that should load after leaving the Photon room.
-        PhotonNetwork.LeaveRoom(); // Starts leaving the current Photon room.
+        PhotonNetwork.LeaveRoom(false); // Starts leaving the current Photon room.
     } // Ends the RPC_LeaveRoom method body.
 
     public static void LeaveRoomAndLoadScene(string sceneName) // Leaves the current room and loads a requested scene afterward.
@@ -263,7 +278,7 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
 
         if (PhotonNetwork.InRoom) // Checks whether Photon must leave a room before loading the target scene.
         { // Starts the in-room leave block.
-            PhotonNetwork.LeaveRoom(); // Starts leaving the current Photon room.
+            PhotonNetwork.LeaveRoom(false); // Starts leaving the current Photon room.
             return; // Waits for OnLeftRoom to load the target scene.
         } // Ends the in-room leave block.
 
@@ -272,6 +287,11 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
 
     public override void OnLeftRoom() // Runs when Photon confirms this client left the room.
     { // Starts the OnLeftRoom callback body.
+        // On a dropped connection Photon also calls OnLeftRoom before OnDisconnected.
+        // Stay in GameScene and retain the cached room unless we requested a scene change.
+        if (string.IsNullOrWhiteSpace(targetSceneName) && string.IsNullOrWhiteSpace(pendingSceneAfterLeavingRoom))
+            return;
+
         Network.ClearCachedRoomRejoin(); // Clears cached rejoin data after an intentional room leave.
         hasSpawned = false; // Resets local spawn tracking because the room has ended for this client.
         spawnRoutine = null; // Clears any delayed spawn coroutine reference.
@@ -288,6 +308,7 @@ public class GameManager : MonoBehaviourPunCallbacks // Declares the gameplay ma
 
     public void QuitGame() // Quits play mode or the built game after saving session data.
     { // Starts the QuitGame method body.
+        Network.ClearCachedRoomRejoin();
         GameSessionCsvLogger.Instance?.WriteCsvIfNeeded(); // Writes the game session CSV before quitting if logging is available.
 
 #if UNITY_EDITOR // Compiles the editor-only quit behavior when running inside Unity Editor.
