@@ -107,6 +107,7 @@ MonoBehaviour:
   - RPC_SetSubmitOwnerForAll
   - RPC_RequestInsulinAdvance
   - RPC_RequestStoryComic
+  - RPC_RequestAttempt
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 1
