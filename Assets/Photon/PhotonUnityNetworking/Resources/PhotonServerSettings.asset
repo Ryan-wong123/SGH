@@ -19,7 +19,7 @@ MonoBehaviour:
     AppIdVoice: 
     AppVersion: 
     UseNameServer: 1
-    FixedRegion: 
+    FixedRegion: asia
     Server: 
     Port: 0
     ProxyServer: 
@@ -105,6 +105,9 @@ MonoBehaviour:
   - RPC_AddSharedClue
   - RPC_ShowSharedCluePopup
   - RPC_SetSubmitOwnerForAll
+  - RPC_RequestInsulinAdvance
+  - RPC_RequestStoryComic
+  - RPC_RequestAttempt
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 1

@@ -11,8 +11,8 @@ public class CreateRoomManager : Network // Defines a room creation manager that
 { // Starts the CreateRoomManager class body.
     private const string RoomPasswordPropertyKey = "RoomPassword"; // Names the Photon custom room property used for room passwords.
     private const string PasswordCharacters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Defines the allowed characters for generated room passwords.
-    private const int PlayerRejoinTtlMs = 600000; // Sets how long disconnected players can rejoin their slot, in milliseconds.
-    private const int EmptyRoomTtlMs = 300000; // Sets how long an empty room can remain alive, in milliseconds.
+    internal const int PlayerRejoinTtlMs = 600000; // Sets how long disconnected players can rejoin their slot, in milliseconds.
+    internal const int EmptyRoomTtlMs = 0; // Remove the room when its last active player leaves.
 
     //room name input field
     [SerializeField] private TMP_InputField roomNameInput; // References the input field where the player enters a room name.
@@ -54,6 +54,11 @@ public class CreateRoomManager : Network // Defines a room creation manager that
                 cachedRoomList[info.Name] = info; // Adds or updates the room in the cache.
         } // Ends the room update loop body.
     } // Ends the OnRoomListUpdate callback body.
+
+    internal void HideCreateRoomPanel()
+    {
+        if (createRoomPanel != null) createRoomPanel.SetActive(false);
+    }
 
     private void CreateRoom() // Validates input and requests Photon room creation.
     { // Starts the CreateRoom method body.
@@ -138,13 +143,14 @@ public class CreateRoomManager : Network // Defines a room creation manager that
         { // Starts the RoomOptions initializer.
             MaxPlayers = maxPlayers, // Sets the maximum number of players allowed in the room.
             PlayerTtl = PlayerRejoinTtlMs, // Allows disconnected players to reclaim their player slot within the configured time.
-            EmptyRoomTtl = EmptyRoomTtlMs, // Keeps an empty room alive for the configured time before Photon removes it.
+            EmptyRoomTtl = EmptyRoomTtlMs, // Do not retain empty rooms.
             PublishUserId = true, // Publishes user IDs so rejoin and user tracking can work.
             CustomRoomProperties = new ExitGames.Client.Photon.Hashtable // Creates the custom room properties table.
             { // Starts the custom room properties initializer.
-                { RoomPasswordPropertyKey, roomPassword } // Stores the room password in Photon custom room properties.
+                { RoomPasswordPropertyKey, roomPassword }, // Stores the room password in Photon custom room properties.
+                { "GameStarted", false } // Publishes whether this room has entered gameplay.
             }, // Ends the custom room properties initializer.
-            CustomRoomPropertiesForLobby = new[] { RoomPasswordPropertyKey } // Makes the password property available in lobby room info.
+            CustomRoomPropertiesForLobby = new[] { RoomPasswordPropertyKey, "GameStarted" } // Exposes the room password and gameplay status to the lobby.
         }; // Ends and returns the RoomOptions initializer.
     } // Ends the BuildRoomOptions method body.
 

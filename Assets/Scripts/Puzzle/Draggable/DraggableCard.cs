@@ -67,8 +67,9 @@ public class DraggableCard : MonoBehaviour, // Declares this type.
     [HideInInspector] public Transform trueHome; // last successful grid parent
     public Transform lastSlotOrParent; // Declares a field, property, or member used by this script.
 
-    protected Vector3 originalPosition; // Declares a field, property, or member used by this script.
+    protected Vector3 originalAnchoredPosition;
     protected Transform originalParent; // Declares a field, property, or member used by this script.
+    private DraggableCardShuffler homeShuffler;
 
     // Photon
     private PhotonView pv; // Declares a field, property, or member used by this script.
@@ -106,6 +107,14 @@ public class DraggableCard : MonoBehaviour, // Declares this type.
         canvasGroup = GetComponent<CanvasGroup>(); // Updates this value.
         pv = GetComponent<PhotonView>(); // Updates this value.
 
+        // Capture the shuffled home before OnEnable can restore a move from the room.
+        originalParent = transform.parent;
+        if (originalParent != null)
+            homeShuffler = originalParent.GetComponent<DraggableCardShuffler>();
+        originalAnchoredPosition = rectTransform.anchoredPosition3D;
+        if (trueHome == null)
+            trueHome = originalParent;
+
         EnsureDragPlayerTag(); // Runs this line of puzzle logic.
         SetDragTagVisible(false, string.Empty); // Runs this line of puzzle logic.
     } // Ends this code block.
@@ -124,12 +133,6 @@ public class DraggableCard : MonoBehaviour, // Declares this type.
     protected virtual void Start() // Declares a field, property, or member used by this script.
     { // Starts this code block.
         EnsurePathRoot(); // Runs this line of puzzle logic.
-
-        if (trueHome == null) // Checks this condition before continuing.
-            trueHome = transform.parent; // Updates this value.
-
-        originalParent = transform.parent; // Updates this value.
-        originalPosition = transform.position; // Updates this value.
 
         // IMPORTANT:
         // Do NOT disable raycasts/interactable for non-owners here.
@@ -296,7 +299,10 @@ public class DraggableCard : MonoBehaviour, // Declares this type.
 
     protected void SetParentLocal(Transform newParent, bool worldPositionStays = true) // Declares a method used by this script.
     { // Starts this code block.
+        bool returningHome = transform.parent != newParent && newParent == originalParent;
         transform.SetParent(newParent, worldPositionStays); // Runs this line of puzzle logic.
+        if (returningHome && homeShuffler != null)
+            homeShuffler.RestoreLayoutOrder(transform);
     } // Ends this code block.
 
     private void MoveToPointer(PointerEventData eventData) // Declares a method used by this script.
@@ -363,7 +369,7 @@ public class DraggableCard : MonoBehaviour, // Declares this type.
         if (IsNetworked && !pv.IsMine) return; // Checks this condition before continuing.
 
         SetParentLocal(originalParent, true); // Runs this line of puzzle logic.
-        transform.position = originalPosition; // Updates this value.
+        rectTransform.anchoredPosition3D = originalAnchoredPosition;
 
         ApplyCardColor(Color.white); // Runs this line of puzzle logic.
 

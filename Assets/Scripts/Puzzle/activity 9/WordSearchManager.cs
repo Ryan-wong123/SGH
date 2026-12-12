@@ -9,7 +9,7 @@ using Hashtable = ExitGames.Client.Photon.Hashtable; // Imports a namespace used
 
 public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCallback // Declares this type.
 { // Starts this code block.
-    private const byte WordSearchCellStateEventCode = 42; // Declares a field, property, or member used by this script.
+    private const byte WordSearchCellStateEventCode = SghPhotonEvents.WordSearchState; // Declares a field, property, or member used by this script.
     private const string WordSearchCellStatePrefix = "P5WS_"; // Declares a field, property, or member used by this script.
 
     [Header("Grid Setup")] // Adds a labeled section in the Unity Inspector.
@@ -83,6 +83,7 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
 
     private void OnDisable() // Declares a method used by this script.
     { // Starts this code block.
+        isDragging = false;
         PhotonNetwork.RemoveCallbackTarget(this); // Runs this line of puzzle logic.
 
         if (_activeInstance == this && !gameObject.activeInHierarchy) // Checks this condition before continuing.
@@ -267,7 +268,8 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
                 if (!PhotonNetwork.CurrentRoom.CustomProperties.ContainsKey(key)) // Checks this condition before continuing.
                     continue; // Skips to the next loop iteration.
 
-                ApplyEncodedStateToCell(x, y, (int)PhotonNetwork.CurrentRoom.CustomProperties[key]); // Runs this line of puzzle logic.
+                if (PhotonNetwork.CurrentRoom.CustomProperties[key] is int state && state >= 0 && state <= 5)
+                    ApplyEncodedStateToCell(x, y, state); // Runs this line of puzzle logic.
             } // Ends this code block.
         } // Ends this code block.
 
@@ -335,18 +337,17 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
         PhotonNetwork.CurrentRoom.SetCustomProperties(clearedStates); // Runs this line of puzzle logic.
     } // Ends this code block.
 
-    public void OnEvent(EventData photonEvent) // Declares a method used by this script.
-    { // Starts this code block.
-        if (photonEvent.Code != WordSearchCellStateEventCode) // Checks this condition before continuing.
-            return; // Returns this result to the caller.
+    public void OnEvent(EventData photonEvent)
+    {
+        if (!SghPhotonEvents.TryGetPayload(photonEvent, WordSearchCellStateEventCode, 3, out object[] data) ||
+            data[0] is not int x || data[1] is not int y || data[2] is not int state ||
+            x <= 0 || y <= 0 || x >= gridSize || y >= gridSize || state < 0 || state > 5)
+            return;
 
-        if (!(photonEvent.CustomData is object[] data) || data.Length < 3) // Checks this condition before continuing.
-            return; // Returns this result to the caller.
-
-        suppressNetworkStateApply = true; // Updates this value.
-        ApplyEncodedStateToCell((int)data[0], (int)data[1], (int)data[2]); // Runs this line of puzzle logic.
-        suppressNetworkStateApply = false; // Updates this value.
-    } // Ends this code block.
+        suppressNetworkStateApply = true;
+        try { ApplyEncodedStateToCell(x, y, state); }
+        finally { suppressNetworkStateApply = false; }
+    }
 
     public override void OnRoomPropertiesUpdate(Hashtable propertiesThatChanged) // Overrides a Unity or Photon callback method.
     { // Starts this code block.
@@ -366,7 +367,8 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
                 !int.TryParse(parts[1], out int y)) // Runs this line of puzzle logic.
                 continue; // Skips to the next loop iteration.
 
-            ApplyEncodedStateToCell(x, y, (int)entry.Value); // Runs this line of puzzle logic.
+            if (entry.Value is int state && state >= 0 && state <= 5)
+                ApplyEncodedStateToCell(x, y, state); // Runs this line of puzzle logic.
         } // Ends this code block.
 
         suppressNetworkStateApply = false; // Updates this value.
@@ -393,28 +395,31 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
     // =========================
     //  Selection API for cells
     // =========================
-    public void BeginDrag(LetterCell start) // Declares a method used by this script.
+    private int dragPointerId;
+
+    public void BeginDrag(LetterCell start, int pointerId = -1)
     { // Starts this code block.
-        if (!start.IsPlayable) return; // Checks this condition before continuing.
+        if (!start.IsPlayable || (isDragging && dragPointerId != pointerId)) return;
 
         isDragging = true; // Updates this value.
+        dragPointerId = pointerId;
         dragAddMode = !selected.Contains(start); // start on selected => unselect mode
 
         if (dragAddMode) SelectCell(start); // Checks this condition before continuing.
         else UnselectCell(start); // Runs when the previous condition was false.
     } // Ends this code block.
 
-    public void DragOver(LetterCell cell) // Declares a method used by this script.
+    public void DragOver(LetterCell cell, int pointerId = -1)
     { // Starts this code block.
-        if (!isDragging || !cell.IsPlayable) return; // Checks this condition before continuing.
+        if (!isDragging || dragPointerId != pointerId || !cell.IsPlayable) return;
 
         if (dragAddMode) SelectCell(cell); // Checks this condition before continuing.
         else UnselectCell(cell); // Runs when the previous condition was false.
     } // Ends this code block.
 
-    public void EndDrag() // Declares a method used by this script.
+    public void EndDrag(int pointerId = -1)
     { // Starts this code block.
-        isDragging = false; // Updates this value.
+        if (dragPointerId == pointerId) isDragging = false;
     } // Ends this code block.
 
     private void SelectCell(LetterCell cell) // Declares a method used by this script.
@@ -648,148 +653,6 @@ public class WordSearchManager : MonoBehaviourPunCallbacks, IPuzzle, IOnEventCal
         }
 
         return false;
-    }
-
-    private string GetLegacyWrongAnswerSnapshot() // Retains the previous cell-level implementation.
-    {
-        var entries = new List<string>();
-        int sizeY = Mathf.Min(gridSize, solution.GetLength(0));
-        int sizeX = Mathf.Min(gridSize, solution.GetLength(1));
-        Vector2Int[] directions = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1), new Vector2Int(1, 1), new Vector2Int(-1, -1), new Vector2Int(1, -1), new Vector2Int(-1, 1) };
-
-        foreach (Vector2Int direction in directions)
-        {
-            for (int y = 1; y < sizeY; y++)
-            {
-                for (int x = 1; x < sizeX; x++)
-                {
-                    if (solution[y, x] == '\0') continue;
-                    int previousX = x - direction.x;
-                    int previousY = y - direction.y;
-                    if (previousX > 0 && previousY > 0 && previousX < sizeX && previousY < sizeY && solution[previousY, previousX] != '\0') continue;
-
-                    var positions = new List<Vector2Int>();
-                    int currentX = x;
-                    int currentY = y;
-                    while (currentX > 0 && currentY > 0 && currentX < sizeX && currentY < sizeY && solution[currentY, currentX] != '\0')
-                    {
-                        positions.Add(new Vector2Int(currentX, currentY));
-                        currentX += direction.x;
-                        currentY += direction.y;
-                    }
-
-                    if (positions.Count < 2) continue;
-                    var actualWord = new System.Text.StringBuilder();
-                    var expectedWord = new System.Text.StringBuilder();
-                    bool incorrect = false;
-                    foreach (Vector2Int position in positions)
-                    {
-                        LetterCell cell = grid[position.x, position.y];
-                        char expected = solution[position.y, position.x];
-                        expectedWord.Append(expected);
-                        if (cell == null || !selected.Contains(cell))
-                        {
-                            actualWord.Append('_');
-                            incorrect = true;
-                        }
-                        else
-                        {
-                            char actual = cell.GetLetter();
-                            actualWord.Append(actual);
-                            if (char.ToUpperInvariant(actual) != char.ToUpperInvariant(expected)) incorrect = true;
-                        }
-                    }
-
-                    if (incorrect)
-                        entries.Add($"Wrong word={actualWord} [expected {expectedWord}]");
-                }
-            }
-        }
-
-        if (entries.Count == 0)
-        {
-            foreach (var cell in selected)
-            {
-                if (cell == null) continue;
-                Vector2Int position = cell.gridPosition;
-                if (position.x <= 0 || position.y <= 0 || position.x >= sizeX || position.y >= sizeY) continue;
-                if (solution[position.y, position.x] == '\0')
-                    entries.Add($"Wrong word={cell.GetLetter()} [expected no solution]");
-            }
-        }
-
-        return entries.Count > 0 ? string.Join(", ", entries) : "No wrong word search answer";
-    }
-
-    private string GetCellWrongAnswerSnapshot() // Retains the cell-level fallback implementation.
-    {
-        var entries = new List<string>();
-        var seen = new HashSet<string>();
-        int sizeY = Mathf.Min(gridSize, solution.GetLength(0));
-        int sizeX = Mathf.Min(gridSize, solution.GetLength(1));
-
-        var selectedPositions = new List<Vector2Int>();
-        foreach (var selectedCell in selected)
-        {
-            if (selectedCell == null) continue;
-            Vector2Int position = selectedCell.gridPosition;
-            if (position.x > 0 && position.y > 0 && position.x < sizeX && position.y < sizeY)
-                selectedPositions.Add(position);
-        }
-
-        if (selectedPositions.Count > 0)
-        {
-            selectedPositions.Sort((a, b) => a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
-            var actualWord = new System.Text.StringBuilder();
-            var expectedWord = new System.Text.StringBuilder();
-            foreach (Vector2Int position in selectedPositions)
-            {
-                actualWord.Append(grid[position.x, position.y].GetLetter());
-                char expected = solution[position.y, position.x];
-                expectedWord.Append(expected == '\0' ? '?' : expected);
-            }
-
-            return $"Wrong word={actualWord} [expected {expectedWord}]";
-        }
-
-        foreach (var cell in selected)
-        {
-            if (cell == null) continue;
-            Vector2Int position = cell.gridPosition;
-            if (position.x <= 0 || position.y <= 0 || position.x >= sizeX || position.y >= sizeY) continue;
-
-            char expected = solution[position.y, position.x];
-            char actual = cell.GetLetter();
-            if (expected == '\0')
-            {
-                string extraKey = $"{position.x},{position.y}";
-                if (seen.Add(extraKey))
-                    entries.Add($"Cell({position.x},{position.y})={actual} [expected no solution]");
-                continue;
-            }
-            if (char.ToUpperInvariant(actual) == char.ToUpperInvariant(expected)) continue;
-
-            string key = $"{position.x},{position.y}";
-            if (seen.Add(key))
-                entries.Add($"Cell({position.x},{position.y})={actual} [expected {expected}]");
-        }
-
-        for (int y = 1; y < sizeY; y++)
-        {
-            for (int x = 1; x < sizeX; x++)
-            {
-                char expected = solution[y, x];
-                if (expected == '\0') continue;
-
-                LetterCell cell = grid[x, y];
-                if (cell != null && selected.Contains(cell)) continue;
-                string key = $"{x},{y}";
-                if (seen.Add(key))
-                    entries.Add($"Cell({x},{y})=not selected [expected {expected}]");
-            }
-        }
-
-        return entries.Count > 0 ? string.Join("; ", entries) : "No wrong word search answer";
     }
 
     public void ResetPuzzle() // Declares a method used by this script.
