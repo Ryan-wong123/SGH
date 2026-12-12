@@ -645,7 +645,7 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
         if (!locked)
         {
             // The lock request and this request are separate messages. Accept either order: a free lock is
-            // taken for the sender in the same conditional write, as RPC_RequestLockFromMaster would.
+            // taken for the sender in the same conditional write.
             // A lock held by a different player was rejected above and is never taken over.
             scheduled[RP_PUZZLE_LOCKED] = true;
             scheduled[RP_LOCK_OWNER] = actorNumber;
@@ -1562,6 +1562,10 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
             ClearLocalPuzzleAccess(); // Handles this part of the puzzle state flow.
         } // Ends this block.
 
+        // Consume only a fresh grant delta, never replay a previous opening from the room snapshot.
+        if (propertiesThatChanged.TryGetValue(AttemptGrantKey, out object grant))
+            ApplyAttemptGrant(grant as int[]);
+
         RefreshSubmitButtonVisibility();
         RefreshInsulinRoomState(false); // Refreshes submit controls for the current ownership state.
     } // Ends this block.
@@ -1738,10 +1742,21 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
 
     // Gate attempt; called by triggers
     // Gate attempt; called by triggers
-    public bool TryBeginAttempt(PuzzleTrigger source, out string reason) // Handles this part of the puzzle state flow.
-    { // Starts this block.
-        reason = null; // Handles this part of the puzzle state flow.
+    // Master writes [stage, trigger view ID, owner, show clue] together with the lock.
+    // All players use the confirmation to present the same attempt. LockOwner remains authoritative.
+    private const string AttemptGrantKey = "SGH_Puzzle_Grant";
 
+    internal int AttemptOwner => currentSubmitOwnerActorNumber;
+
+    internal bool IsCurrentPanelOpen()
+    {
+        var panel = GetPanelForStage(CurrentStage);
+        return panel != null && panel.activeSelf;
+    }
+
+    private bool CanUseTrigger(PuzzleTrigger source, out string reason)
+    {
+        reason = null;
         if (CurrentStage == PuzzleStage.Puzzle10 &&
             (source != puzzle10SyringeTrigger || puzzle10ChestLid == null || !puzzle10ChestLid.HasBeenOpened))
         {
@@ -1749,111 +1764,108 @@ public class PuzzleStateManager : MonoBehaviourPunCallbacks // Declares the netw
             return false;
         }
 
-        var me = PhotonNetwork.LocalPlayer; // Handles this part of the puzzle state flow.
-        var room = PhotonNetwork.CurrentRoom; // Handles this part of the puzzle state flow.
+        var room = PhotonNetwork.CurrentRoom;
+        return room != null && !Equals(room.CustomProperties[RP_PENDING_ADVANCE_STAGE], (int)CurrentStage);
+    }
 
-        bool locked = room.CustomProperties.ContainsKey(RP_PUZZLE_LOCKED) && // Stores a boolean puzzle-state result.
-                      (bool)room.CustomProperties[RP_PUZZLE_LOCKED]; // Handles this part of the puzzle state flow.
+    private static bool PlayedThisRound(Player player) => Equals(player.CustomProperties[PP_PLAYED_ROUND], true);
 
-        int owner = -1; // Stores an integer puzzle-state value.
-        if (room.CustomProperties.ContainsKey(RP_LOCK_OWNER)) // Checks whether this puzzle-state condition requires action.
-            owner = (int)room.CustomProperties[RP_LOCK_OWNER]; // Handles this part of the puzzle state flow.
+    public bool TryBeginAttempt(PuzzleTrigger source, out string reason)
+    {
+        if (!CanUseTrigger(source, out reason)) return false;
+        var me = PhotonNetwork.LocalPlayer;
+        var room = PhotonNetwork.CurrentRoom;
+        if (Equals(room.CustomProperties[RP_PUZZLE_LOCKED], true))
+        {
+            int owner = room.CustomProperties[RP_LOCK_OWNER] is int actor ? actor : -1;
+            if (!HasLocalPuzzleReentryAccess(CurrentStage, owner) &&
+                !(owner == me.ActorNumber && PhotonNetwork.OfflineMode))
+            {
+                reason = "A teammate is using this puzzle. Try again when they finish.";
+                return false;
+            }
 
-        bool iPlayed = me.CustomProperties != null && // Stores a boolean puzzle-state result.
-                       me.CustomProperties.ContainsKey(PP_PLAYED_ROUND) && // Checks whether this puzzle-state key exists.
-                       (bool)me.CustomProperties[PP_PLAYED_ROUND]; // Handles this part of the puzzle state flow.
+            currentSubmitOwnerActorNumber = owner;
+            MarkLocalActivePuzzleLock(owner);
+            GameSessionCsvLogger.Instance?.RecordPuzzleEntered(CurrentStage, me.ActorNumber, me.NickName);
+            return true;
+        }
 
-        // ? 1) If the puzzle is locked by ME, always allow me to reopen/close/reopen.
-        if (locked && owner == me.ActorNumber) // Checks whether this puzzle-state condition requires action.
-        { // Starts this block.
-            MarkLocalActivePuzzleLock(me.ActorNumber); // Handles this part of the puzzle state flow.
-            GameSessionCsvLogger.Instance?.RecordPuzzleEntered(CurrentStage, me.ActorNumber, me.NickName); // Records puzzle-session information to the CSV logger when available.
-            return true; // don't change any props; I still hold the lock // Returns the computed puzzle-state value to the caller.
-        } // Ends this block.
+        bool resumeOffline = PhotonNetwork.OfflineMode && localPlayerHasActivePuzzleLock &&
+                             localActivePuzzleLockOwnerActorNumber == me.ActorNumber;
+        if (!resumeOffline && PlayedThisRound(me))
+        {
+            reason = "You’ve already taken your turn this round.";
+            MaybeAdvanceRoundIfEveryonePlayed();
+            return false;
+        }
 
-        if (!locked && localPlayerHasActivePuzzleLock && localActivePuzzleLockOwnerActorNumber == me.ActorNumber) // Reopens a released local attempt only while no teammate owns it.
-        { // Starts this block.
-            if (PhotonNetwork.IsMasterClient) // Checks whether this puzzle-state condition requires action.
-            { // Starts this block.
-                room.SetCustomProperties(new Hashtable // Writes updated custom properties to Photon.
-                { // Starts this block.
-                    [RP_PUZZLE_LOCKED] = true, // Handles this part of the puzzle state flow.
-                    [RP_LOCK_OWNER] = me.ActorNumber // Handles this part of the puzzle state flow.
-                }); // Handles this part of the puzzle state flow.
-            } // Ends this block.
-            else // Runs when the previous condition is false.
-            { // Starts this block.
-                photonView.RPC(nameof(RPC_RequestLockFromMaster), RpcTarget.MasterClient, me.ActorNumber); // Sends a synchronized RPC to Photon clients.
-            } // Ends this block.
+        if (PhotonNetwork.OfflineMode)
+        {
+            room.SetCustomProperties(new Hashtable { [RP_PUZZLE_LOCKED] = true, [RP_LOCK_OWNER] = me.ActorNumber });
+            RecordGrantedTurn(me);
+            return true;
+        }
 
-            GameSessionCsvLogger.Instance?.RecordPuzzleEntered(CurrentStage, me.ActorNumber, me.NickName); // Records puzzle-session information to the CSV logger when available.
-            return true; // Reports success to the caller.
-        } // Ends this block.
+        if (PhotonNetwork.IsMasterClient)
+            ApproveAttempt(source, me);
+        else
+            photonView.RPC(nameof(RPC_RequestAttempt), RpcTarget.MasterClient, source.photonView.ViewID, (int)CurrentStage);
+        return false;
+    }
 
-        if (locked && HasLocalPuzzleReentryAccess(CurrentStage, owner)) // Checks whether this puzzle-state condition requires action.
-        { // Starts this block.
-            currentSubmitOwnerActorNumber = owner; // Updates which actor owns submit controls.
-            GameSessionCsvLogger.Instance?.RecordPuzzleEntered(CurrentStage, me.ActorNumber, me.NickName); // Records puzzle-session information to the CSV logger when available.
-            return true; // Reports success to the caller.
-        } // Ends this block.
+    [PunRPC]
+    private void RPC_RequestAttempt(int viewId, int stage, PhotonMessageInfo info)
+    {
+        if (!PhotonNetwork.IsMasterClient || stage != (int)CurrentStage) return;
+        var view = PhotonView.Find(viewId);
+        if (view != null) ApproveAttempt(view.GetComponent<PuzzleTrigger>(), info.Sender);
+    }
 
-        // 2) If someone else holds it, block.
-        if (locked && owner != me.ActorNumber) // Checks whether this puzzle-state condition requires action.
-        { // Starts this block.
-            reason = "A teammate is using this puzzle. Try again when they finish."; // Explains the temporary shared attempt lock.
-            return false; // Reports failure to the caller.
-        } // Ends this block.
+    private void ApproveAttempt(PuzzleTrigger source, Player sender)
+    {
+        if (!PhotonNetwork.IsMasterClient || !ShouldExpectPlayerTurn(sender) || source == null ||
+            !source.CanStartFor(this) || !CanUseTrigger(source, out _) || IsCurrentPanelOpen()) return;
 
-        // 3) If it's not locked and I've already taken my turn this round, block starting a (new) attempt.
-        if (iPlayed) // Checks whether this puzzle-state condition requires action.
-        { // Starts this block.
-            reason = "You�ve already taken your turn this round."; // Handles this part of the puzzle state flow.
-            MaybeAdvanceRoundIfEveryonePlayed(); // Handles this part of the puzzle state flow.
-            return false; // Reports failure to the caller.
-        } // Ends this block.
+        var room = PhotonNetwork.CurrentRoom;
+        if (!Equals(room.CustomProperties[RP_PUZZLE_LOCKED], false) || PlayedThisRound(sender)) return;
 
-        // 4) Otherwise acquire the lock and mark my turn as spent.
-        if (PhotonNetwork.IsMasterClient) // Checks whether this puzzle-state condition requires action.
-        { // Starts this block.
-            var ht = new Hashtable // Handles this part of the puzzle state flow.
-            { // Starts this block.
-                [RP_PUZZLE_LOCKED] = true, // Handles this part of the puzzle state flow.
-                [RP_LOCK_OWNER] = me.ActorNumber // Handles this part of the puzzle state flow.
-            }; // Ends this initializer block.
-            room.SetCustomProperties(ht); // Writes updated custom properties to Photon.
-        } // Ends this block.
-        else // Runs when the previous condition is false.
-        { // Starts this block.
-            photonView.RPC(nameof(RPC_RequestLockFromMaster), RpcTarget.MasterClient, me.ActorNumber); // Sends a synchronized RPC to Photon clients.
-        } // Ends this block.
+        // Even if two requests arrive before the master sees the update, only one can win.
+        room.SetCustomProperties(new Hashtable
+        {
+            [RP_PUZZLE_LOCKED] = true,
+            [RP_LOCK_OWNER] = sender.ActorNumber,
+            [AttemptGrantKey] = new[] { (int)CurrentStage, source.photonView.ViewID, sender.ActorNumber, source.NeedsClue ? 1 : 0 }
+        }, new Hashtable { [RP_PUZZLE_LOCKED] = false });
+    }
 
-        me.SetCustomProperties(new Hashtable { [PP_PLAYED_ROUND] = true }); // Writes updated custom properties to Photon.
-        MarkLocalActivePuzzleLock(me.ActorNumber); // Handles this part of the puzzle state flow.
-        GameSessionCsvLogger.Instance?.RecordPuzzleEntered(CurrentStage, me.ActorNumber, me.NickName); // Records puzzle-session information to the CSV logger when available.
-        return true; // Reports success to the caller.
-    } // Ends this block.
+    private void ApplyAttemptGrant(int[] grant)
+    {
+        var room = PhotonNetwork.CurrentRoom;
+        if (room == null || grant == null || grant.Length != 4 || grant[0] != (int)CurrentStage ||
+            !Equals(room.CustomProperties[RP_PUZZLE_LOCKED], true) ||
+            !Equals(room.CustomProperties[RP_LOCK_OWNER], grant[2])) return;
 
+        if (!IsActorInRoom(grant[2]))
+        {
+            if (PhotonNetwork.IsMasterClient) ReconcilePuzzleLockAfterMembershipChange();
+            return;
+        }
 
-    [PunRPC] // Marks the next method as callable through Photon RPC.
-    private void RPC_RequestLockFromMaster(int actorNumber) // Runs a synchronized Photon RPC action.
-    { // Starts this block.
-        if (!PhotonNetwork.IsMasterClient) return; // Checks whether this puzzle-state condition requires action.
+        var view = PhotonView.Find(grant[1]);
+        var source = view != null ? view.GetComponent<PuzzleTrigger>() : null;
+        if (source == null || !source.CanStartFor(this)) return;
+        var me = PhotonNetwork.LocalPlayer;
+        if (grant[2] == me.ActorNumber) RecordGrantedTurn(me);
+        source.PresentAttempt(grant[2], grant[3] == 1);
+    }
 
-        var room = PhotonNetwork.CurrentRoom; // Handles this part of the puzzle state flow.
-
-        bool locked = room.CustomProperties.ContainsKey(RP_PUZZLE_LOCKED) && // Stores a boolean puzzle-state result.
-                      (bool)room.CustomProperties[RP_PUZZLE_LOCKED]; // Handles this part of the puzzle state flow.
-
-        int owner = -1; // Stores an integer puzzle-state value.
-        if (room.CustomProperties.ContainsKey(RP_LOCK_OWNER)) // Checks whether this puzzle-state condition requires action.
-            owner = (int)room.CustomProperties[RP_LOCK_OWNER]; // Handles this part of the puzzle state flow.
-
-        if (!locked || owner == actorNumber) // Checks whether this puzzle-state condition requires action.
-        { // Starts this block.
-            var ht = new Hashtable { [RP_PUZZLE_LOCKED] = true, [RP_LOCK_OWNER] = actorNumber }; // Handles this part of the puzzle state flow.
-            room.SetCustomProperties(ht); // Writes updated custom properties to Photon.
-        } // Ends this block.
-    } // Ends this block.
+    private void RecordGrantedTurn(Player me)
+    {
+        me.SetCustomProperties(new Hashtable { [PP_PLAYED_ROUND] = true });
+        MarkLocalActivePuzzleLock(me.ActorNumber);
+        GameSessionCsvLogger.Instance?.RecordPuzzleEntered(CurrentStage, me.ActorNumber, me.NickName);
+    }
 
     private void MaybeAdvanceRoundIfEveryonePlayed() // Handles this part of the puzzle state flow.
     { // Starts this block.

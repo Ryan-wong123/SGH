@@ -73,21 +73,17 @@ namespace SGH.Tests
         {
             yield return CreateOfflineRoom();
             int localActor = (int)Get(Get(network, "LocalPlayer"), "ActorNumber");
-            int requestingActor = localActor + 1;
             var properties = (IDictionary)Get(room, "CustomProperties");
+            object stage = Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 9);
+            Set(flow, "CurrentStage", stage);
+            Component trigger = Component("PuzzleTrigger");
+            Set(trigger, "puzzleStateManager", flow);
+            var player = Get(network, "LocalPlayer");
+            properties["LockOwner"] = localActor + 1;
 
-            Call(flow, "RPC_RequestLockFromMaster", requestingActor);
-            Assert.That(properties["PuzzleLocked"], Is.True);
-            Assert.That(properties["LockOwner"], Is.EqualTo(localActor));
-
-            properties["PuzzleLocked"] = false;
-            properties.Remove("LockOwner");
-            Call(flow, "RPC_RequestLockFromMaster", requestingActor);
-            Assert.That(properties["PuzzleLocked"], Is.True);
-            Assert.That(properties["LockOwner"], Is.EqualTo(requestingActor));
-
-            Call(flow, "RPC_RequestLockFromMaster", requestingActor);
-            Assert.That(properties["LockOwner"], Is.EqualTo(requestingActor));
+            Call(flow, "ApproveAttempt", trigger, player);
+            Assert.That(properties["LockOwner"], Is.EqualTo(localActor + 1));
+            Assert.That(properties.Contains("SGH_Puzzle_Grant"), Is.False);
         }
 
         [UnityTest]
@@ -844,11 +840,18 @@ namespace SGH.Tests
 
                 puzzle.SetActive(false);
                 object player = Get(network, "LocalPlayer");
-                object messageInfo = Activator.CreateInstance(
-                    network.Assembly.GetType("Photon.Pun.PhotonMessageInfo"), player, 0, view);
-                Call(trigger, "RPC_RequestShowClue", "missing-test-clue", messageInfo);
+                Call(trigger, "Interact");
                 Assert.That(puzzle.activeSelf, Is.True);
                 Assert.That(Get(flow, "currentSubmitOwnerActorNumber"), Is.EqualTo(Get(player, "ActorNumber")));
+
+                // A second interaction must not run the presentation path again.
+                Cursor.visible = false;
+                Call(trigger, "Interact");
+                Assert.That(Cursor.visible, Is.False);
+                Call(flow, "CloseCurrentPuzzle");
+                Call(trigger, "Interact");
+                Assert.That(puzzle.activeSelf, Is.True);
+                Assert.That(Cursor.visible, Is.True);
 
                 Time.timeScale = 0f;
                 Call(trigger, "ClosePuzzle");

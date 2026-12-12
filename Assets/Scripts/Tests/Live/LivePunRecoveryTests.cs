@@ -311,6 +311,38 @@ namespace SGH.Tests
             Assert.That(properties["LockOwner"], Is.EqualTo(peerActor));
         }
 
+        private Component CreateAttemptTrigger()
+        {
+            var trigger = Component("PuzzleTrigger");
+            trigger.gameObject.AddComponent<PhotonView>().ViewID = 992;
+            Set(trigger, "puzzleStateManager", flow);
+            Set(trigger, "startWithClue", false);
+            return trigger;
+        }
+
+        [UnityTest]
+        public IEnumerator DuplicateRequestsGrantOneSharedAttemptAndReentryStaysLocal()
+        {
+            yield return ConnectWithPunAsMaster();
+            var trigger = CreateAttemptTrigger();
+            Set(flow, "CurrentStage", Enum.ToObject(RuntimeType("PuzzleStateManager+PuzzleStage"), 9));
+            var panel = (GameObject)Get(flow, "Puzzle9Panel");
+            panel.SetActive(false);
+            PhotonNetwork.CurrentRoom.SetCustomProperties(InsulinRoom(false, -1, 0d));
+            yield return Until(() => Equals(peer.CurrentRoom.CustomProperties["PuzzleLocked"], false), "unlocked");
+            for (int i = 0; i < 5; i++)
+                Assert.That(SendRpcFromPeer("RPC_RequestAttempt", 992, 9), Is.True);
+            yield return Until(() => panel.activeSelf, "confirmed peer opening");
+            int owner = peer.LocalPlayer.ActorNumber;
+            Assert.That(Get(flow, "currentSubmitOwnerActorNumber"), Is.EqualTo(owner));
+            Call(flow, "CloseCurrentPuzzle");
+            yield return Settle(.5f);
+            Assert.That(panel.activeSelf, Is.False, "duplicates must not reopen a closed panel");
+            Call(trigger, "Interact");
+            Assert.That(panel.activeSelf, Is.True);
+            Assert.That(Get(flow, "currentSubmitOwnerActorNumber"), Is.EqualTo(owner));
+        }
+
         // The ordering that used to drop the request: the syringe request is handled before the lock request.
         [UnityTest]
         public IEnumerator InsulinRequestArrivingBeforeTheLockRequestIsNotDropped()
@@ -318,10 +350,16 @@ namespace SGH.Tests
             yield return ConnectWithPunAsMaster();
             int peerActor = peer.LocalPlayer.ActorNumber;
             PhotonNetwork.CurrentRoom.SetCustomProperties(InsulinRoom(false, -1, 0d));
+            var trigger = CreateAttemptTrigger();
+            Set(flow, "puzzle10SyringeTrigger", trigger);
+            var lid = Component("DoorInteractable");
+            Set(lid, "<HasBeenOpened>k__BackingField", true);
+            Set(flow, "puzzle10ChestLid", lid);
+            ((GameObject)Get(flow, "Puzzle10Panel")).SetActive(false);
             yield return Until(() => Equals(peer.CurrentRoom.CustomProperties["LockOwner"], -1), "free lock visible to the peer");
 
             Assert.That(SendRpcFromPeer("RPC_RequestInsulinAdvance", 1, 0), Is.True);
-            Assert.That(SendRpcFromPeer("RPC_RequestLockFromMaster", peerActor), Is.True); // arrives second, in the same order as sent
+            Assert.That(SendRpcFromPeer("RPC_RequestAttempt", 992, 10), Is.True); // arrives second, in the same order as sent
             yield return Until(() => Equals(PhotonNetwork.CurrentRoom.CustomProperties["LockOwner"], peerActor) &&
                 (double)PhotonNetwork.CurrentRoom.CustomProperties["SGH_Insulin_AdvanceAt"] > 0,
                 "a syringe request that beat the lock request is still accepted");

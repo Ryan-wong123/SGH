@@ -389,7 +389,8 @@ namespace SGH.Tests
             Set(trigger, "clueUI", clue);
             Set(trigger, "puzzleStateManager", flow);
 
-            Call(trigger, "ShowClueLocalThenOpen", "fixture-clue", -1);
+            Set(trigger, "clueId", "fixture-clue");
+            Call(trigger, "PresentAttempt", -1, true);
             Assert.That(cluePanel.activeSelf, Is.True);
             Assert.That(puzzlePanel.activeSelf, Is.False);
             Call(clue, "Hide", true);
@@ -397,23 +398,14 @@ namespace SGH.Tests
             Assert.That(puzzlePanel.activeSelf, Is.True);
 
             puzzlePanel.SetActive(false);
-            Call(trigger, "RPC_ShowClueForAll", "fixture-clue", -1);
-            Assert.That(cluePanel.activeSelf, Is.True);
-            Assert.That(puzzlePanel.activeSelf, Is.False);
-            Call(clue, "Hide", true);
-            Assert.That(puzzlePanel.activeSelf, Is.True);
-
-            puzzlePanel.SetActive(false);
+            Set(trigger, "clueId", "fixture-missing");
             LogAssert.Expect(LogType.Warning, "[PuzzleTrigger] ClueUI missing or clue id not found: 'fixture-missing'");
-            Call(trigger, "RPC_ShowClueForAll", "fixture-missing", -1);
+            Call(trigger, "PresentAttempt", -1, true);
             Assert.That(puzzlePanel.activeSelf, Is.True);
             Assert.That(cluePanel.activeSelf, Is.False);
 
             puzzlePanel.SetActive(false);
-            Call(trigger, "ShowClueLocalThenOpen", "fixture-missing", -1);
-            Assert.That(puzzlePanel.activeSelf, Is.True);
-            puzzlePanel.SetActive(false);
-            Call(trigger, "RPC_OpenPuzzle", -1);
+            Call(trigger, "PresentAttempt", -1, false);
             Assert.That(puzzlePanel.activeSelf, Is.True);
 
             LogAssert.Expect(LogType.Warning, "ClueUI: No panel found for id 'fixture-missing'.");

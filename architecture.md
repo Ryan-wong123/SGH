@@ -69,7 +69,8 @@ Its OnJoinRandomFailed fallback creates an unnamed room with the same rejoin and
 | `RoomPassword` room property | Creator; exposed to lobby | Join UI compares locally. |
 | `SessionOrganizerActorNumber` | Creator | SMTP eligibility; independent of current master. |
 | `SGH_DraggableCardSeed` | Lobby master on Start Game, confirmed before loading GameScene | Each `DraggableCardShuffler` derives its tray order from the shared seed on first activation, including after a scene reload on rejoin. Layout groups display cards in shuffled sibling order, and returning cards are reinserted by their original shuffle rank. |
-| `PuzzleLocked`, `LockOwner` | Master; non-master asks by RPC | Entry and submit visibility; membership repair. |
+| `PuzzleLocked`, `LockOwner` | Master receives remote requests by RPC | Entry, submit visibility and membership repair. |
+| `SGH_Puzzle_Grant` | Master writes an integer array containing stage, trigger view ID, owner and show-clue flag together with the lock | Clients present the attempt on a fresh property update only. A cached grant does not reopen a panel on rejoin or master migration. |
 | `Round` room integer | Master | Clients reset their `PlayedRound` boolean when it changes. |
 | `PlayedRound` player boolean | Each client | Master checks all active players to advance turn round. It is not an integer round number. |
 | `PendingAdvanceStage`, `PendingAdvanceAt` | Successful submitter writes room properties | Master polls due time and executes main-stage completion; initializes/repairs on master switch. |
@@ -91,9 +92,10 @@ sequenceDiagram
     participant R as Photon room
     participant A as All clients
     U->>M: Request attempt lock if non-master
-    M->>R: PuzzleLocked, LockOwner
+    M->>R: Set lock, owner and grant if still unlocked
+    R->>A: Confirm winning attempt
     U->>R: PlayedRound = true
-    U->>A: Open puzzle or show clue then open
+    A->>A: Open puzzle or show clue then open
     U->>U: Submit evaluates current manager
     U->>M: Analytics event if non-master
     U->>R: Successful main stage: pending stage and due time
@@ -103,9 +105,9 @@ sequenceDiagram
     M->>R: Unlock and possibly advance turn round
 ```
 
-`TryBeginAttempt` allows the lock owner to re-enter, and permits cached re-entry access to the same shared attempt. New entry while another active player holds the lock is denied. A former owner's local flag may reacquire only when the room lock is currently free. The local attempt flag is set optimistically while a non-master lock request is in flight; there is no atomic grant/acknowledgment protocol around panel opening.
+For online starts, the master validates the requesting player, stage and trigger. Photon checks that `PuzzleLocked` is still false when applying the grant. Only the successful update opens the puzzle and marks the winning player's turn. A client ignores interactions while its panel is open. After closing, a participant with matching stage and owner access can reopen locally without changing the submit owner or reopening teammates' panels.
 
-`PuzzleTrigger` either opens directly or requests the master to show a configured clue. All clients receive the open/show message; the clue close callback opens the current-stage panel. Its `clueAlreadyViewed` is local, set on the handling master, and not a durable room property. OpenCurrentStagePanel records submit owner and re-entry access. Managed Submit buttons are found by name; PictureGridManager handles its own submit object and selection count.
+The master includes the clue decision in the grant. Each receiving trigger tracks `clueAlreadyViewed` locally. The clue callback checks stage and owner before opening. `OpenCurrentStagePanel` records submit owner and re-entry access. Managed Submit buttons are found by name; PictureGridManager handles its own submit object and selection count.
 
 Wrong answers remain in the same stage/part, record analytics, and generally mark optional score counts; they do not release the lock. After success, DelayAndAdvance immediately schedules room properties rather than waiting locally. The master reads them in Update, clears pending fields, then sends AllBuffered completion. This is recoverable scheduling, but clearing then broadcasting is not an atomic transaction or exactly-once terminal latch.
 
